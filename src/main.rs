@@ -44,6 +44,8 @@ pub enum Route {
 }
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
+const APP_ICON_PNG: Asset = asset!("/assets/icons/icon-192.png");
+const APPLE_TOUCH_ICON: Asset = asset!("/assets/icons/icon-180.png");
 const MAIN_CSS: Asset = asset!("/assets/styling/main.css");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 const DX_COMPONENTS_CSS: Asset = asset!("/assets/dx-components-theme.css");
@@ -61,6 +63,8 @@ fn App() -> Element {
 
     rsx! {
         document::Link { rel: "icon", href: FAVICON }
+        document::Link { rel: "icon", r#type: "image/png", href: APP_ICON_PNG }
+        document::Link { rel: "apple-touch-icon", href: APPLE_TOUCH_ICON }
         document::Link { rel: "stylesheet", href: MAIN_CSS }
         document::Link { rel: "stylesheet", href: DX_COMPONENTS_CSS }
         document::Link { rel: "stylesheet", href: TAILWIND_CSS }
