@@ -33,7 +33,7 @@ pub fn SearchBar(value: String, on_change: EventHandler<String>) -> Element {
 
             if show_advanced_help() {
                 div { class: "mt-2 rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted",
-                    p { class: "font-medium text-foreground mb-1", "Notmuch query examples" }
+                    p { class: "font-medium text-foreground mb-1", "Search query examples" }
                     ul { class: "space-y-0.5 list-disc pl-4",
                         li { "from:delta" }
                         li { "subject:\"flight\"" }
