@@ -44,14 +44,24 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK & build tools
+      - name: Set up Android SDK, NDK, and build tools
+        shell: bash
         run: |
-          sdkmanager "ndk;27.2.12479018" "build-tools;34.0.0" "platforms;android-34"
-          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          set -euo pipefail
+          ANDROID_SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER=$(find "${ANDROID_SDK}/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)
+          if [[ -z "${SDKMANAGER}" ]]; then
+            echo "::error::sdkmanager not found under ${ANDROID_SDK}/cmdline-tools" >&2
+            exit 1
+          fi
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
+          "${SDKMANAGER}" "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_HOME=${ANDROID_SDK}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${ANDROID_SDK}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "${ANDROID_SDK}/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "${SDKMANAGER}")" >> "$GITHUB_PATH"
 
       - name: Install Dioxus CLI (dx)
         shell: bash
