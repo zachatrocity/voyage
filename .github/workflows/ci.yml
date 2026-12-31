@@ -78,6 +78,9 @@ jobs:
           IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == true }}
         run: |
           set -euo pipefail
+          echo "Runner Android env before restore:"
+          env | grep -iE '^(ANDROID_|HOME=)' | sort || true
+
           if [[ -z "${DEBUG_KEYSTORE}" ]]; then
             if [[ "${IS_FORK}" == "true" ]]; then
               echo "::warning::DEBUG_KEYSTORE secret is unavailable on fork PRs; Gradle will generate an ephemeral debug keystore."
@@ -87,11 +90,12 @@ jobs:
             exit 1
           fi
 
-          mkdir -p ~/.android
-          printf '%s' "$DEBUG_KEYSTORE" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore
-          chmod 600 ~/.android/debug.keystore
+          mkdir -p "${HOME}/.android"
+          printf '%s' "$DEBUG_KEYSTORE" | tr -d '[:space:]' | base64 -d > "${HOME}/.android/debug.keystore"
+          chmod 600 "${HOME}/.android/debug.keystore"
+          echo "ANDROID_USER_HOME=${HOME}/.android" >> "$GITHUB_ENV"
 
-          CERT_SHA256=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey \
+          CERT_SHA256=$(keytool -list -v -keystore "${HOME}/.android/debug.keystore" -storepass android -alias androiddebugkey \
             | awk '/SHA256:/ {gsub(/:/, "", $2); print tolower($2); exit}')
           if [[ -z "${CERT_SHA256}" ]]; then
             echo "::error::Failed to read androiddebugkey SHA-256 fingerprint from restored debug.keystore" >&2
@@ -123,13 +127,15 @@ jobs:
           echo "${VERIFY_OUT}"
 
           ACTUAL_CERT_SHA256=$(printf '%s\n' "${VERIFY_OUT}" \
-            | awk '/Signer #1 certificate SHA-256 digest:/ {print tolower($NF); exit}')
+            | awk '/certificate SHA-256 digest:/ {print tolower($NF); exit}')
           if [[ -z "${ACTUAL_CERT_SHA256}" ]]; then
             echo "::error::Could not determine APK signing certificate SHA-256" >&2
             exit 1
           fi
 
           if [[ -n "${EXPECTED_CERT_SHA256:-}" && "${ACTUAL_CERT_SHA256}" != "${EXPECTED_CERT_SHA256}" ]]; then
+            echo "Keystores on runner:"
+            find "${HOME}" /tmp -name "debug.keystore" -ls 2>/dev/null || true
             echo "::error::APK signing cert (${ACTUAL_CERT_SHA256}) does not match restored DEBUG_KEYSTORE (${EXPECTED_CERT_SHA256})" >&2
             exit 1
           fi
