@@ -97,7 +97,7 @@ pub fn Itinerary() -> Element {
 
     use_effect(move || {
         if let Some(id) = selected_trip_id() {
-            if SELECTED_TRIP.read().as_ref() != Some(&id) {
+            if SELECTED_TRIP.peek().as_ref() != Some(&id) {
                 *SELECTED_TRIP.write() = Some(id);
             }
         }

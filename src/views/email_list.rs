@@ -108,13 +108,13 @@ fn to_ui_email(e: &api::EmailResult) -> Email {
 pub fn EmailList() -> Element {
     let navigator = use_navigator();
     let mut debounced_query = use_signal(|| EMAIL_LIST_QUERY.read().clone());
-    let mut debounce_gen = use_signal(|| 0u64);
+    let debounce_gen = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(0u64)));
     let mut review_untagged_only = use_signal(|| false);
     let mut refresh_nonce = use_signal(|| 0u64);
 
     // Load classifiers once on mount
     use_effect(move || {
-        if CLASSIFIERS().is_none() {
+        if CLASSIFIERS.peek().is_none() {
             spawn(async move {
                 if let Ok(cfg) = api::get_classifiers().await {
                     *CLASSIFIERS.write() = Some(cfg);
@@ -126,15 +126,18 @@ pub fn EmailList() -> Element {
     // Debounce search query by 250ms to prevent request spam while typing
     let raw_query = EMAIL_LIST_QUERY();
     use_effect(use_reactive!(|(raw_query,)| {
-        let next_gen = debounce_gen() + 1;
-        debounce_gen.set(next_gen);
+        let gen_counter = debounce_gen.clone();
+        let next_gen = gen_counter.get().wrapping_add(1);
+        gen_counter.set(next_gen);
         spawn(async move {
             if raw_query.trim().is_empty() {
-                debounced_query.set(String::new());
+                if !debounced_query.peek().is_empty() {
+                    debounced_query.set(String::new());
+                }
                 return;
             }
             crate::utils::sleep_ms(250).await;
-            if debounce_gen() == next_gen {
+            if gen_counter.get() == next_gen && *debounced_query.peek() != raw_query {
                 debounced_query.set(raw_query);
             }
         });

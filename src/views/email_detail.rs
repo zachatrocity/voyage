@@ -71,7 +71,7 @@ pub fn EmailDetail() -> Element {
     use_effect(move || {
         if let Some(Ok(email)) = &*email_resource.read() {
             if let Some(ref tid) = email.trip_id {
-                if selected_trip_id().is_none() {
+                if selected_trip_id.peek().is_none() {
                     selected_trip_id.set(Some(tid.clone()));
                 }
             }

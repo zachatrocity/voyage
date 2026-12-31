@@ -51,7 +51,7 @@ pub fn Settings() -> Element {
     // Sync inputs if config finishes loading from localStorage after mount
     use_effect(move || {
         let cfg = APP_CONFIG();
-        if server_url().is_empty() && !cfg.server_url.is_empty() {
+        if server_url.peek().is_empty() && !cfg.server_url.is_empty() {
             server_url.set(cfg.server_url.clone());
             api_key.set(cfg.api_key.clone());
         }
