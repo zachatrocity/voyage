@@ -4,12 +4,27 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
   pull-requests: write
 
 jobs:
+  rust-tests:
+    name: Rust tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --locked
+
   android-apk:
     name: Android debug APK
     runs-on: ubuntu-latest
@@ -29,13 +44,24 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK
+      - name: Set up Android SDK, NDK, and build tools
+        shell: bash
         run: |
-          sdkmanager "ndk;27.2.12479018"
-          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+          set -euo pipefail
+          ANDROID_SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER=$(find "${ANDROID_SDK}/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)
+          if [[ -z "${SDKMANAGER}" ]]; then
+            echo "::error::sdkmanager not found under ${ANDROID_SDK}/cmdline-tools" >&2
+            exit 1
+          fi
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
+          "${SDKMANAGER}" "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_HOME=${ANDROID_SDK}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${ANDROID_SDK}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "${ANDROID_SDK}/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "${SDKMANAGER}")" >> "$GITHUB_PATH"
 
       - name: Install Dioxus CLI (dx)
         shell: bash
@@ -45,35 +71,90 @@ jobs:
           tar -xzf /tmp/dx.tar.gz -C /usr/local/bin
           dx --version
 
-      - name: Restore debug keystore
-        if: ${{ env.DEBUG_KEYSTORE != '' }}
+      - name: Restore and verify shared debug keystore
+        shell: bash
         env:
           DEBUG_KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
+          IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == true }}
         run: |
-          mkdir -p ~/.android
-          echo "$DEBUG_KEYSTORE" | base64 -d > ~/.android/debug.keystore
+          set -euo pipefail
+          echo "Runner Android env before restore:"
+          env | grep -iE '^(ANDROID_|HOME=)' | sort || true
+
+          if [[ -z "${DEBUG_KEYSTORE}" ]]; then
+            if [[ "${IS_FORK}" == "true" ]]; then
+              echo "::warning::DEBUG_KEYSTORE secret is unavailable on fork PRs; Gradle will generate an ephemeral debug keystore."
+              exit 0
+            fi
+            echo "::error::DEBUG_KEYSTORE secret is missing. Configure DEBUG_KEYSTORE so APKs retain a consistent update-compatible signing key." >&2
+            exit 1
+          fi
+
+          mkdir -p "${HOME}/.android"
+          printf '%s' "$DEBUG_KEYSTORE" | tr -d '[:space:]' | base64 -d > "${HOME}/.android/debug.keystore"
+          chmod 600 "${HOME}/.android/debug.keystore"
+          echo "ANDROID_USER_HOME=${HOME}/.android" >> "$GITHUB_ENV"
+
+          CERT_SHA256=$(keytool -list -v -keystore "${HOME}/.android/debug.keystore" -storepass android -alias androiddebugkey \
+            | awk '/SHA256:/ {gsub(/:/, "", $2); print tolower($2); exit}')
+          if [[ -z "${CERT_SHA256}" ]]; then
+            echo "::error::Failed to read androiddebugkey SHA-256 fingerprint from restored debug.keystore" >&2
+            exit 1
+          fi
+          echo "Restored shared debug keystore (SHA-256: ${CERT_SHA256})"
+          echo "EXPECTED_CERT_SHA256=${CERT_SHA256}" >> "$GITHUB_ENV"
 
       - name: Build debug APK (arm64)
         run: dx build --platform android --target aarch64-linux-android
 
-      - name: Locate APK
+      - name: Stage, verify signature, and checksum APK
         shell: bash
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           APK_PATH=$(find target/dx -type f -name "*.apk" | head -n 1)
           if [[ -z "${APK_PATH}" ]]; then
             echo "No APK found under target/dx/" >&2
             find target/dx -maxdepth 8 -type f | sed 's/^/ - /'
             exit 1
           fi
-          echo "APK_PATH=${APK_PATH}" >> $GITHUB_ENV
 
-      - name: Upload APK
+          mkdir -p artifacts
+          OUT_APK="artifacts/voyage-arm64-debug.apk"
+          cp "${APK_PATH}" "${OUT_APK}"
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "${OUT_APK}")
+          echo "${VERIFY_OUT}"
+
+          ACTUAL_CERT_SHA256=$(printf '%s\n' "${VERIFY_OUT}" \
+            | awk '/certificate SHA-256 digest:/ {print tolower($NF); exit}')
+          if [[ -z "${ACTUAL_CERT_SHA256}" ]]; then
+            echo "::error::Could not determine APK signing certificate SHA-256" >&2
+            exit 1
+          fi
+
+          if [[ -n "${EXPECTED_CERT_SHA256:-}" && "${ACTUAL_CERT_SHA256}" != "${EXPECTED_CERT_SHA256}" ]]; then
+            echo "Keystores on runner:"
+            find "${HOME}" /tmp -name "debug.keystore" -ls 2>/dev/null || true
+            echo "::error::APK signing cert (${ACTUAL_CERT_SHA256}) does not match restored DEBUG_KEYSTORE (${EXPECTED_CERT_SHA256})" >&2
+            exit 1
+          fi
+
+          (cd artifacts && sha256sum voyage-arm64-debug.apk > voyage-arm64-debug.apk.sha256)
+          APK_SHA256=$(awk '{print $1}' artifacts/voyage-arm64-debug.apk.sha256)
+
+          echo "APK_SHA256=${APK_SHA256}" >> "$GITHUB_ENV"
+          echo "ACTUAL_CERT_SHA256=${ACTUAL_CERT_SHA256}" >> "$GITHUB_ENV"
+
+      - name: Upload APK and checksum
         id: upload_apk
         uses: actions/upload-artifact@v4
         with:
           name: voyage-android-debug-arm64
-          path: ${{ env.APK_PATH }}
+          path: |
+            artifacts/voyage-arm64-debug.apk
+            artifacts/voyage-arm64-debug.apk.sha256
+          if-no-files-found: error
 
       - name: Comment artifact URL on PR
         if: ${{ github.event_name == 'pull_request' }}
@@ -85,12 +166,17 @@ jobs:
             const artifactUrl = artifactId
               ? `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}/artifacts/${artifactId}`
               : runUrl;
+            const sha = (context.payload.pull_request?.head?.sha || context.sha).slice(0, 7);
+            const apkSha256 = process.env.APK_SHA256 || 'unknown';
+            const certSha256 = process.env.ACTUAL_CERT_SHA256 || 'unknown';
 
             const body = [
-              `@zachatrocity ✅ Android debug APK build finished.`,
+              `@zachatrocity ✅ Signed Android debug APK built for \`${sha}\`.`,
               '',
-              `Download artifact: ${artifactUrl}`,
-              `Run details: ${runUrl}`,
+              `- **Download artifact:** ${artifactUrl}`,
+              `- **Run details:** ${runUrl}`,
+              `- **APK SHA-256:** \`${apkSha256}\``,
+              `- **Signing cert SHA-256:** \`${certSha256}\``,
             ].join('\n');
 
             await github.rest.issues.createComment({

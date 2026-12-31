@@ -268,7 +268,7 @@ pub async fn search_emails(query: &str, limit: Option<u32>) -> Result<SearchResu
         .await
         .map_err(|e| ApiError::Network(e.to_string()))?;
 
-    let raw: gen::NotmuchSearchResults = handle_response(resp).await?;
+    let raw: gen::SearchResults = handle_response(resp).await?;
     let emails = raw
         .results
         .unwrap_or_default()
@@ -284,8 +284,9 @@ pub async fn search_emails(query: &str, limit: Option<u32>) -> Result<SearchResu
 
 pub async fn get_email(id: &str) -> Result<EmailResult, ApiError> {
     let (client, base) = client()?;
+    let encoded_id = urlencoding::encode(id);
     let resp = client
-        .get(format!("{base}/email/{id}"))
+        .get(format!("{base}/email/{encoded_id}"))
         .send()
         .await
         .map_err(|e| ApiError::Network(e.to_string()))?;
@@ -296,8 +297,10 @@ pub async fn get_email(id: &str) -> Result<EmailResult, ApiError> {
 
 pub async fn tag_email(id: &str, tag: &str) -> Result<EmailResult, ApiError> {
     let (client, base) = client()?;
+    let encoded_id = urlencoding::encode(id);
+    let encoded_tag = urlencoding::encode(tag);
     let resp = client
-        .post(format!("{base}/email/{id}/tags/{tag}"))
+        .post(format!("{base}/email/{encoded_id}/tags/{encoded_tag}"))
         .send()
         .await
         .map_err(|e| ApiError::Network(e.to_string()))?;
@@ -308,8 +311,9 @@ pub async fn tag_email(id: &str, tag: &str) -> Result<EmailResult, ApiError> {
 
 pub async fn get_email_content(id: &str) -> Result<EmailContentResponse, ApiError> {
     let (client, base) = client()?;
+    let encoded_id = urlencoding::encode(id);
     let resp = client
-        .get(format!("{base}/email/{id}/content"))
+        .get(format!("{base}/email/{encoded_id}/content"))
         .send()
         .await
         .map_err(|e| ApiError::Network(e.to_string()))?;
@@ -359,8 +363,10 @@ pub async fn associate_email_trip(
     trip_id: &str,
 ) -> Result<AssociateTripResponse, ApiError> {
     let (client, base) = client()?;
+    let encoded_email_id = urlencoding::encode(email_id);
+    let encoded_trip_id = urlencoding::encode(trip_id);
     let resp = client
-        .post(format!("{base}/email/{email_id}/trip/{trip_id}"))
+        .post(format!("{base}/email/{encoded_email_id}/trip/{encoded_trip_id}"))
         .send()
         .await
         .map_err(|e| ApiError::Network(e.to_string()))?;
@@ -466,7 +472,8 @@ pub async fn create_trip(name: &str, date_range: &str) -> Result<TripResponse, A
 pub async fn delete_trip(trip_id: &str) -> Result<(), ApiError> {
     let call = "delete_trip";
     let (client, base) = client()?;
-    let url = format!("{base}/trips/{trip_id}");
+    let encoded_trip_id = urlencoding::encode(trip_id);
+    let url = format!("{base}/trips/{encoded_trip_id}");
 
     diag_trips_config(call);
     diag_req_start(call, "DELETE", &url);
@@ -496,7 +503,8 @@ pub async fn delete_trip(trip_id: &str) -> Result<(), ApiError> {
 pub async fn get_trip_emails(trip_id: &str) -> Result<TripEmailsResponse, ApiError> {
     let call = "get_trip_emails";
     let (client, base) = client()?;
-    let url = format!("{base}/trips/{trip_id}/emails");
+    let encoded_trip_id = urlencoding::encode(trip_id);
+    let url = format!("{base}/trips/{encoded_trip_id}/emails");
 
     diag_trips_config(call);
     diag_req_start(call, "GET", &url);

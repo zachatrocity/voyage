@@ -39,6 +39,25 @@ pub struct CreateTripBody {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HandlersSyncStatusResponse {
+    pub accounts: Option<Vec<ImapAccountStatus>>,
+    pub enabled: Option<bool>,
+    pub folders: Option<Vec<StoreSyncState>>,
+    pub last_completed_at: Option<String>,
+    pub last_error: Option<String>,
+    pub last_started_at: Option<String>,
+    pub running: Option<bool>,
+    pub total_emails: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HandlersTriggerSyncResponse {
+    pub message: Option<String>,
+    pub started: Option<bool>,
+    pub status: Option<ImapSyncStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TripEmailsResponse {
     pub emails: Option<Vec<TripEmailItem>>,
     pub trip_id: Option<String>,
@@ -55,7 +74,26 @@ pub struct TripResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NotmuchEmailContentResponse {
+pub struct ImapAccountStatus {
+    pub account_id: Option<String>,
+    pub folders: Option<Vec<String>>,
+    pub last_error: Option<String>,
+    pub last_sync_at: Option<String>,
+    pub messages_synced: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImapSyncStatus {
+    pub accounts: Option<Vec<ImapAccountStatus>>,
+    pub enabled: Option<bool>,
+    pub last_completed_at: Option<String>,
+    pub last_error: Option<String>,
+    pub last_started_at: Option<String>,
+    pub running: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmailContentResponse {
     pub body: Option<String>,
     pub html_body: Option<String>,
     pub message_id: Option<String>,
@@ -76,8 +114,19 @@ pub struct EmailResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NotmuchSearchResults {
+pub struct SearchResults {
     pub count: Option<i64>,
     pub query: Option<String>,
     pub results: Option<Vec<EmailResult>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoreSyncState {
+    pub account_id: Option<String>,
+    pub folder: Option<String>,
+    pub last_error: Option<String>,
+    pub last_sync_at: Option<String>,
+    pub last_uid: Option<i64>,
+    pub synced_count: Option<i64>,
+    pub uid_validity: Option<i64>,
 }

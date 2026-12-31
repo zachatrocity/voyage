@@ -26,7 +26,9 @@ DEFAULT_SWAGGER = ROOT.parent / "voyage-backend" / "docs" / "swagger.json"
 OUT = ROOT / "src" / "generated" / "api_types.rs"
 
 NAME_OVERRIDES = {
-    "notmuch.EmailResult": "EmailResult",
+    "store.EmailResult": "EmailResult",
+    "store.SearchResults": "SearchResults",
+    "store.EmailContentResponse": "EmailContentResponse",
     "handlers.tripResponse": "TripResponse",
     "handlers.TripEmailItem": "TripEmailItem",
     "handlers.tripEmailsResponse": "TripEmailsResponse",
