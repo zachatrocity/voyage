@@ -168,18 +168,23 @@ pub fn extract_confirmation_code(text: &str) -> Option<String> {
         "confirmation number:",
         "confirmation code:",
         "confirmation #",
-        "confirmation:",
         "record locator:",
         "record locator",
-        "booking id:",
         "booking reference:",
+        "booking ref:",
+        "booking id:",
         "booking #",
-        "reservation #",
         "reservation number:",
-        "reservation:",
+        "reservation #",
+        "reference:",
+        "reference #",
+        "ref:",
+        "ref #",
         "pnr:",
         "conf:",
         "conf #",
+        "confirmation:",
+        "reservation:",
     ];
 
     for anchor in anchors {
@@ -223,6 +228,16 @@ fn is_plausible_code(token: &str) -> bool {
     // Reject obvious years or dates like 2026-06-14
     if token.starts_with("202") && token.contains('-') && len == 10 {
         return false;
+    }
+    // Reject airline flight numbers like DL-442, AA-120, UA-1234 (2 letters + '-' + 1..4 digits)
+    if let Some((prefix, suffix)) = token.split_once('-') {
+        if prefix.len() == 2
+            && prefix.chars().all(|c| c.is_ascii_alphabetic())
+            && (1..=4).contains(&suffix.len())
+            && suffix.chars().all(|c| c.is_ascii_digit())
+        {
+            return false;
+        }
     }
     true
 }
@@ -398,6 +413,10 @@ mod tests {
         assert_eq!(
             extract_confirmation_code("Booking ID: CCL-99201."),
             Some("CCL-99201".to_string())
+        );
+        assert_eq!(
+            extract_confirmation_code("Flight Confirmation: DL-442 Boise to Orlando (Ref: XKrT72)"),
+            Some("XKRT72".to_string())
         );
         assert_eq!(
             extract_confirmation_code("Your flight is confirmed for tomorrow."),

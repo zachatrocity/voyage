@@ -11,12 +11,25 @@ use crate::TRIPS;
 pub fn EmailListItem(email: Email, on_click: EventHandler<String>) -> Element {
     let id = email.id.clone();
     let short_date = format_short_date(&email.date);
-    let trip_label = email.trip_id.as_ref().and_then(|tid| {
+    let trip_label = email.trip_id.as_ref().map(|tid| {
         TRIPS
             .read()
             .iter()
             .find(|t| &t.id == tid)
             .map(|t| t.name.clone())
+            .unwrap_or_else(|| {
+                tid.split(['-', '_'])
+                    .filter(|w| !w.is_empty())
+                    .map(|w| {
+                        let mut chars = w.chars();
+                        match chars.next() {
+                            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                            None => String::new(),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
     });
 
     rsx! {

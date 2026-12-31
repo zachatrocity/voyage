@@ -403,13 +403,13 @@ pub fn Settings() -> Element {
                                                                     "Sender domains"
                                                                 }
                                                                 div { class: "flex flex-wrap gap-1.5 mb-2",
-                                                                    for dom in rule.domains.iter() {
+                                                                    for (idx, dom) in rule.domains.iter().enumerate() {
                                                                         {
                                                                             let dom_val = dom.clone();
                                                                             let cat_del = category.clone();
                                                                             rsx! {
                                                                                 span {
-                                                                                    key: "dom-{dom}",
+                                                                                    key: "dom-{idx}-{dom}",
                                                                                     class: "inline-flex items-center gap-1 rounded-full bg-surface-subtle border border-border px-2.5 py-1 text-xs font-medium text-foreground",
                                                                                     span { "{dom}" }
                                                                                     button {
@@ -463,13 +463,13 @@ pub fn Settings() -> Element {
                                                                     "Subject keywords"
                                                                 }
                                                                 div { class: "flex flex-wrap gap-1.5 mb-2",
-                                                                    for kw in rule.subject_keywords.iter() {
+                                                                    for (idx, kw) in rule.subject_keywords.iter().enumerate() {
                                                                         {
                                                                             let kw_val = kw.clone();
                                                                             let cat_del = category.clone();
                                                                             rsx! {
                                                                                 span {
-                                                                                    key: "kw-{kw}",
+                                                                                    key: "kw-{idx}-{kw}",
                                                                                     class: "inline-flex items-center gap-1 rounded-full bg-surface-subtle border border-border px-2.5 py-1 text-xs font-medium text-foreground",
                                                                                     span { "{kw}" }
                                                                                     button {

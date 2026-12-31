@@ -20,7 +20,7 @@ pub fn FilterChips(
             class: "flex gap-2 px-4 overflow-x-auto pb-2.5 scrollbar-hide",
             role: "tablist",
             aria_label: "Filter emails by category",
-            for filter in filters.into_iter() {
+            for (idx, filter) in filters.into_iter().enumerate() {
                 {
                     let is_active = active == filter.key;
                     let class = if is_active {
@@ -37,7 +37,7 @@ pub fn FilterChips(
                             r#type: "button",
                             role: "tab",
                             aria_selected: "{is_active}",
-                            key: "{key}",
+                            key: "{idx}-{key}",
                             class: "{class}",
                             onclick: move |_| on_change.call(key.clone()),
                             if show_icon {

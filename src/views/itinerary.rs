@@ -254,7 +254,7 @@ pub fn Itinerary() -> Element {
                                     let is_last = idx + 1 == total;
                                     rsx! {
                                         TimelineItem {
-                                            key: "{item.id}",
+                                            key: "{idx}-{item.id}",
                                             item: item.clone(),
                                             show_date: show_date,
                                             is_last: is_last,
@@ -369,14 +369,14 @@ pub fn Itinerary() -> Element {
                                     span { "No additional travel emails available to add." }
                                 }
                             } else {
-                                for email in candidate_emails().iter() {
+                                for (idx, email) in candidate_emails().iter().enumerate() {
                                     {
                                         let email_id = email.id.clone();
                                         let is_busy = tagging_email_id().as_deref() == Some(email.id.as_str());
                                         let short_date = format_short_date(&email.date);
                                         rsx! {
                                             div {
-                                                key: "pick-{email.id}",
+                                                key: "pick-{idx}-{email.id}",
                                                 class: "rounded-2xl border border-border bg-background/60 p-3 flex items-center gap-3",
                                                 CategoryCircle { category: email.category.clone(), size_px: 38, icon_size: 17 }
                                                 div { class: "flex-1 min-w-0",

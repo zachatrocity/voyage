@@ -345,9 +345,9 @@ pub fn TagTripSheet(
                             }
                         }
                     } else {
-                        for trip in trips.iter() {
+                        for (idx, trip) in trips.iter().enumerate() {
                             TripChip {
-                                key: "{trip.id}",
+                                key: "{idx}-{trip.id}",
                                 trip: trip.clone(),
                                 selected: selected_trip_id.as_deref() == Some(trip.id.as_str()),
                                 on_click: move |id: String| on_select.call(id),

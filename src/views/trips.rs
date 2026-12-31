@@ -182,14 +182,14 @@ pub fn Trips() -> Element {
                     }
                 } else {
                     div { class: "space-y-3",
-                        for trip in trips().iter() {
+                        for (idx, trip) in trips().iter().enumerate() {
                             {
                                 let menu_open = open_menu_trip_id().as_deref() == Some(trip.id.as_str());
                                 let trip_id_menu = trip.id.clone();
                                 let trip_for_share = trip.clone();
                                 let trip_for_delete = trip.clone();
                                 rsx! {
-                                    div { key: "{trip.id}", class: "relative",
+                                    div { key: "{idx}-{trip.id}", class: "relative",
                                         TripCard {
                                             trip: trip.clone(),
                                             carousel: false,

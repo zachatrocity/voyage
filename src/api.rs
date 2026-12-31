@@ -183,39 +183,60 @@ fn parse_category(value: Option<String>) -> Category {
 
 pub fn infer_category(subject: &str, tags: &[String]) -> Category {
     let s = subject.to_ascii_lowercase();
-    let has_tag = |needle: &str| tags.iter().any(|t| t.to_ascii_lowercase().contains(needle));
+    let has_tag = |needle: &str| {
+        tags.iter().any(|t| {
+            let tl = t.to_ascii_lowercase();
+            !tl.starts_with("trip:") && (tl == needle || tl.contains(needle))
+        })
+    };
 
-    if s.contains("flight")
+    // 1. Honor explicit category tags from backend/IMAP first (excluding `trip:*` tags)
+    if has_tag("cruise") {
+        return Category::Cruise;
+    }
+    if has_tag("car_rental") || has_tag("car-rental") || has_tag("carrental") {
+        return Category::CarRental;
+    }
+    if has_tag("activity") {
+        return Category::Activity;
+    }
+    if has_tag("hotel") {
+        return Category::Hotel;
+    }
+    if has_tag("flight") {
+        return Category::Flight;
+    }
+
+    // 2. Fallback to unambiguous subject keywords (specific before generic)
+    if s.contains("cruise") || s.contains("embarkation") || s.contains("stateroom") {
+        Category::Cruise
+    } else if s.contains("car rental")
+        || s.contains("rental")
+        || s.contains("hertz")
+        || s.contains("avis")
+        || s.contains("enterprise")
+    {
+        Category::CarRental
+    } else if s.contains("flight")
         || s.contains("airline")
         || s.contains("boarding")
         || s.contains("e-ticket")
         || s.contains("eticket")
-        || has_tag("flight")
     {
         Category::Flight
-    } else if s.contains("hotel")
-        || s.contains("resort")
-        || s.contains("check-in")
-        || s.contains("reservation")
-        || has_tag("hotel")
-    {
-        Category::Hotel
-    } else if s.contains("rental")
-        || s.contains("hertz")
-        || s.contains("avis")
-        || s.contains("enterprise")
-        || has_tag("car")
-    {
-        Category::CarRental
-    } else if s.contains("cruise") || s.contains("embarkation") || has_tag("cruise") {
-        Category::Cruise
     } else if s.contains("park")
         || s.contains("activity")
         || s.contains("ticket")
         || s.contains("tour")
-        || has_tag("activity")
+        || s.contains("excursion")
     {
         Category::Activity
+    } else if s.contains("hotel")
+        || s.contains("resort")
+        || s.contains("check-in")
+        || s.contains("reservation")
+    {
+        Category::Hotel
     } else {
         Category::Other
     }
@@ -654,4 +675,42 @@ pub async fn get_trip_emails(trip_id: &str) -> Result<TripEmailsResponse, ApiErr
         trip_id: raw.trip_id.unwrap_or_else(|| trip_id.to_string()),
         emails,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn infer_category_prefers_explicit_non_trip_tags_and_specific_keywords() {
+        assert_eq!(
+            infer_category(
+                "Carnival Horizon Embarkation Boarding Pass - Port Canaveral",
+                &[
+                    "travel".to_string(),
+                    "cruise".to_string(),
+                    "trip:caribbean-cruise-2026".to_string(),
+                ]
+            ),
+            Category::Cruise
+        );
+        assert_eq!(
+            infer_category(
+                "Car Rental Reservation Confirmed: Enterprise Miami Airport",
+                &["travel".to_string(), "car_rental".to_string()]
+            ),
+            Category::CarRental
+        );
+        // trip:caribbean-cruise-2026 must NOT misclassify a flight as a cruise
+        assert_eq!(
+            infer_category(
+                "Flight Confirmation: DL-442 Boise to Orlando",
+                &[
+                    "travel".to_string(),
+                    "trip:caribbean-cruise-2026".to_string()
+                ]
+            ),
+            Category::Flight
+        );
+    }
 }

@@ -11,7 +11,10 @@ pub fn EmailDetailCard(
     full_html: Option<String>,
     loading_full_body: bool,
 ) -> Element {
-    let body_text = full_body.unwrap_or_else(|| email.body_preview.clone());
+    let clean_html = full_html.filter(|h| !h.trim().is_empty());
+    let body_text = full_body
+        .filter(|b| !b.trim().is_empty())
+        .unwrap_or_else(|| email.body_preview.clone());
     let (date_line, time_line) = format_email_date_lines(&email.date);
     let (display_sender, display_email) = parse_sender(&email.sender, &email.sender_email);
 
@@ -64,7 +67,7 @@ pub fn EmailDetailCard(
                     }
                 }
 
-                if let Some(html) = full_html {
+                if let Some(html) = clean_html {
                     div {
                         class: "voyage-email-html voyage-email-html-frame",
                         dangerous_inner_html: "{html}",

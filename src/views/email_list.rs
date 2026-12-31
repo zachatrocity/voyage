@@ -8,10 +8,10 @@ use crate::components::discovery_banner::DiscoveryBanner;
 use crate::components::email_list_item::EmailListItem;
 use crate::components::filter_chips::{FilterChip, FilterChips};
 use crate::components::search_bar::SearchBar;
-use crate::types::{Category, Email};
+use crate::types::{Category, Email, Trip};
 use crate::utils::{friendly_api_error, strip_emoji_tokens};
 use crate::Route;
-use crate::{CLASSIFIERS, EMAIL_LIST_FILTER, EMAIL_LIST_QUERY, SELECTED_EMAIL};
+use crate::{CLASSIFIERS, EMAIL_LIST_FILTER, EMAIL_LIST_QUERY, SELECTED_EMAIL, TRIPS};
 
 fn filter_matches(category: &Category, active_filter: &str) -> bool {
     active_filter == "all" || category.key() == active_filter
@@ -112,12 +112,30 @@ pub fn EmailList() -> Element {
     let mut review_untagged_only = use_signal(|| false);
     let mut refresh_nonce = use_signal(|| 0u64);
 
-    // Load classifiers once on mount
+    // Load classifiers and trips cache once on mount if not yet populated
     use_effect(move || {
         if CLASSIFIERS.peek().is_none() {
             spawn(async move {
                 if let Ok(cfg) = api::get_classifiers().await {
                     *CLASSIFIERS.write() = Some(cfg);
+                }
+            });
+        }
+        if TRIPS.peek().is_empty() {
+            spawn(async move {
+                if let Ok(resp) = api::list_trips().await {
+                    let mapped: Vec<Trip> = resp
+                        .trips
+                        .into_iter()
+                        .map(|t| Trip {
+                            id: t.id,
+                            name: t.name,
+                            date_range: t.date_range,
+                            email_count: t.email_count,
+                            confirmed_count: t.confirmed_count,
+                        })
+                        .collect();
+                    *TRIPS.write() = mapped;
                 }
             });
         }
@@ -288,9 +306,9 @@ pub fn EmailList() -> Element {
                             }
                         }
                     } else {
-                        for email in filtered().iter() {
+                        for (idx, email) in filtered().iter().enumerate() {
                             EmailListItem {
-                                key: "{email.id}",
+                                key: "{idx}-{email.id}",
                                 email: email.clone(),
                                 on_click: move |id: String| {
                                     *SELECTED_EMAIL.write() = Some(id);

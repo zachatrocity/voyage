@@ -204,9 +204,9 @@ pub fn Home() -> Element {
                     } else {
                         // Horizontal snap carousel with peeking next card
                         div { class: "flex gap-3 px-4 pb-1 overflow-x-auto snap-x snap-mandatory scrollbar-hide",
-                            for trip in trips().iter() {
+                            for (idx, trip) in trips().iter().enumerate() {
                                 TripCard {
-                                    key: "{trip.id}",
+                                    key: "{idx}-{trip.id}",
                                     trip: trip.clone(),
                                     carousel: true,
                                     on_click: move |id: String| {
@@ -259,9 +259,9 @@ pub fn Home() -> Element {
                             },
                         }
                     } else {
-                        for email in suggested_emails().iter() {
+                        for (idx, email) in suggested_emails().iter().enumerate() {
                             SuggestedEmailCard {
-                                key: "{email.id}",
+                                key: "{idx}-{email.id}",
                                 email: email.clone(),
                                 on_open: move |id: String| {
                                     *SELECTED_EMAIL.write() = Some(id);

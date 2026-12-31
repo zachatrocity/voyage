@@ -20,6 +20,8 @@ pub fn AppHeader(#[props(default)] title: Option<String>) -> Element {
         set_theme(next);
     };
 
+    let is_settings = title.as_deref() == Some("Settings");
+
     rsx! {
         header { class: "relative overflow-hidden bg-card border-b border-border rounded-b-2xl pt-safe shadow-xs",
             // Ultra-subtle dotted cartographic texture matching the original comps
@@ -67,14 +69,16 @@ pub fn AppHeader(#[props(default)] title: Option<String>) -> Element {
                             _ => rsx! { Icon { icon: LdMoon, width: 20, height: 20 } },
                         }
                     }
-                    button {
-                        r#type: "button",
-                        class: "w-11 h-11 -mr-1.5 rounded-full flex items-center justify-center text-muted hover:text-foreground hover:bg-surface-subtle transition-colors active:scale-[0.96]",
-                        aria_label: "Open settings",
-                        onclick: move |_| {
-                            navigator.push(Route::Settings {});
-                        },
-                        Icon { icon: LdSettings, width: 20, height: 20 }
+                    if !is_settings {
+                        button {
+                            r#type: "button",
+                            class: "w-11 h-11 -mr-1.5 rounded-full flex items-center justify-center text-muted hover:text-foreground hover:bg-surface-subtle transition-colors active:scale-[0.96]",
+                            aria_label: "Open settings",
+                            onclick: move |_| {
+                                navigator.push(Route::Settings {});
+                            },
+                            Icon { icon: LdSettings, width: 20, height: 20 }
+                        }
                     }
                 }
             }

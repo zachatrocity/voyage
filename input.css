@@ -5,14 +5,6 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer utilities {
-  .scrollbar-hide {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
-  }
-  .scrollbar-hide::-webkit-scrollbar {
-    display: none;
-  }
-
   .pt-safe {
     padding-top: env(safe-area-inset-top, 0px);
   }
@@ -22,6 +14,17 @@
   .mb-safe {
     margin-bottom: env(safe-area-inset-bottom, 0px);
   }
+}
+
+/* Unlayered so it always overrides global subtle scrollbar rules */
+.scrollbar-hide {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
 
 @layer components {
