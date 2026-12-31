@@ -6,6 +6,9 @@ out_dir = "dist"
 # resource (static) file folder
 asset_dir = "assets"
 
+# Custom Android MainActivity for native status/navigation bar theming
+android_main_activity = "android/MainActivity.kt"
+
 [web.app]
 
 # HTML title tag content

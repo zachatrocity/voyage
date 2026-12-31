@@ -57,7 +57,132 @@ pub static THEME_PREF: GlobalSignal<ThemePreference> = Signal::global(ThemePrefe
 pub static CONNECTION_STATUS: GlobalSignal<ConnectionStatus> =
     Signal::global(ConnectionStatus::default);
 
+#[cfg(all(target_os = "android", feature = "mobile"))]
+fn sync_android_system_bars(is_dark: bool) {
+    use dioxus::mobile::wry::prelude::dispatch;
+
+    dispatch(move |env, activity, _webview| {
+        const FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS: i32 = 0x8000_0000u32 as i32;
+        const FLAG_TRANSLUCENT_BARS: i32 = 0x0400_0000 | 0x0800_0000;
+        const APPEARANCE_LIGHT_STATUS_BARS: i32 = 0x0000_0008;
+        const APPEARANCE_LIGHT_NAVIGATION_BARS: i32 = 0x0000_0010;
+        const SYSTEM_UI_FLAG_LIGHT_STATUS_BAR: i32 = 0x0000_2000;
+        const SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR: i32 = 0x0000_0010;
+
+        let bar_color: i32 = if is_dark {
+            0xFF16_2333u32 as i32
+        } else {
+            0xFFFF_FFFFu32 as i32
+        };
+
+        if let Ok(window_val) =
+            env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[])
+        {
+            if let Ok(window) = window_val.l() {
+                if !window.as_raw().is_null() {
+                    let _ = env.call_method(
+                        &window,
+                        "addFlags",
+                        "(I)V",
+                        &[FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS.into()],
+                    );
+                    let _ = env.call_method(
+                        &window,
+                        "clearFlags",
+                        "(I)V",
+                        &[FLAG_TRANSLUCENT_BARS.into()],
+                    );
+                    let _ = env.call_method(
+                        &window,
+                        "setStatusBarColor",
+                        "(I)V",
+                        &[bar_color.into()],
+                    );
+                    let _ = env.call_method(
+                        &window,
+                        "setNavigationBarColor",
+                        "(I)V",
+                        &[bar_color.into()],
+                    );
+
+                    let sdk_int = env
+                        .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
+                        .ok()
+                        .and_then(|v| v.i().ok())
+                        .unwrap_or(0);
+
+                    if sdk_int >= 30 {
+                        if let Ok(ctrl_val) = env.call_method(
+                            &window,
+                            "getInsetsController",
+                            "()Landroid/view/WindowInsetsController;",
+                            &[],
+                        ) {
+                            if let Ok(controller) = ctrl_val.l() {
+                                if !controller.as_raw().is_null() {
+                                    let mask = APPEARANCE_LIGHT_STATUS_BARS
+                                        | APPEARANCE_LIGHT_NAVIGATION_BARS;
+                                    let appearance = if is_dark { 0 } else { mask };
+                                    let _ = env.call_method(
+                                        &controller,
+                                        "setSystemBarsAppearance",
+                                        "(II)V",
+                                        &[appearance.into(), mask.into()],
+                                    );
+                                }
+                            }
+                        }
+                    } else if let Ok(decor_val) =
+                        env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[])
+                    {
+                        if let Ok(decor) = decor_val.l() {
+                            if !decor.as_raw().is_null() {
+                                if let Ok(vis_val) =
+                                    env.call_method(&decor, "getSystemUiVisibility", "()I", &[])
+                                {
+                                    if let Ok(mut vis) = vis_val.i() {
+                                        let light_flags = if sdk_int >= 26 {
+                                            SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                                                | SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                                        } else {
+                                            SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                                        };
+                                        if is_dark {
+                                            vis &= !light_flags;
+                                        } else {
+                                            vis |= light_flags;
+                                        }
+                                        let _ = env.call_method(
+                                            &decor,
+                                            "setSystemUiVisibility",
+                                            "(I)V",
+                                            &[vis.into()],
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
+#[cfg(not(all(target_os = "android", feature = "mobile")))]
+fn sync_android_system_bars(_is_dark: bool) {}
+
 pub fn apply_theme_to_dom(pref: ThemePreference) {
+    match pref {
+        ThemePreference::Dark => sync_android_system_bars(true),
+        ThemePreference::Light => sync_android_system_bars(false),
+        ThemePreference::System => {}
+    }
+
     let mode = pref.as_str();
     let js = format!(
         r##"
@@ -89,11 +214,13 @@ pub fn apply_theme_to_dom(pref: ThemePreference) {
                     meta.name = "theme-color";
                     document.head.appendChild(meta);
                 }}
-                meta.content = isDark ? "#0D1620" : "#F5EFE6";
+                meta.content = isDark ? "#162333" : "#FFFFFF";
+                return isDark;
             }};
 
             window.__voyageThemePref = pref;
-            apply(pref);
+            const resolvedDark = apply(pref);
+            dioxus.send(resolvedDark);
 
             if (mq && !window.__voyageThemeBound) {{
                 window.__voyageThemeBound = true;
@@ -111,7 +238,12 @@ pub fn apply_theme_to_dom(pref: ThemePreference) {
         }})();
         "##
     );
-    document::eval(&js);
+    let mut eval = document::eval(&js);
+    spawn(async move {
+        if let Ok(is_dark) = eval.recv::<bool>().await {
+            sync_android_system_bars(is_dark);
+        }
+    });
 }
 
 pub async fn load_theme() {
