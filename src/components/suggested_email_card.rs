@@ -1,34 +1,47 @@
-use crate::types::{Category, Email};
 use dioxus::prelude::*;
 
-fn category_emoji(cat: &Category) -> &'static str {
-    match cat {
-        Category::Flight => "✈️",
-        Category::Hotel => "🏨",
-        Category::CarRental => "🚗",
-        Category::Cruise => "🚢",
-        Category::Activity => "🎡",
-        Category::Other => "📧",
-    }
-}
+use crate::components::brand::CategoryCircle;
+use crate::types::Email;
+use crate::utils::format_short_date;
 
 #[component]
-pub fn SuggestedEmailCard(email: Email, on_tag: EventHandler<String>) -> Element {
-    let emoji = category_emoji(&email.category);
-    let id = email.id.clone();
+pub fn SuggestedEmailCard(
+    email: Email,
+    on_open: EventHandler<String>,
+    on_tag: EventHandler<String>,
+) -> Element {
+    let id_for_open = email.id.clone();
+    let id_for_tag = email.id.clone();
+    let short_date = format_short_date(&email.date);
 
     rsx! {
-        div { class: "rounded-xl bg-card shadow-sm p-4 mb-2 flex items-center gap-3",
-            div { class: "w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0",
-                "{emoji}"
-            }
-            div { class: "flex flex-col flex-1 min-w-0",
-                span { class: "text-sm font-semibold text-foreground truncate", "{email.subject}" }
-                span { class: "text-xs text-muted", "{email.sender} · {email.date}" }
-            }
+        div { class: "voyage-card rounded-2xl p-3.5 mb-2.5 flex items-center gap-3 transition-colors hover:border-primary/35",
             button {
-                class: "bg-cta text-white text-xs px-3 py-1.5 rounded-full shrink-0 hover:opacity-90 transition-opacity",
-                onclick: move |_| on_tag.call(id.clone()),
+                r#type: "button",
+                class: "flex items-center gap-3 flex-1 min-w-0 text-left active:opacity-80",
+                onclick: move |_| on_open.call(id_for_open.clone()),
+
+                CategoryCircle { category: email.category.clone(), size_px: 42, icon_size: 19 }
+
+                div { class: "flex flex-col flex-1 min-w-0",
+                    span { class: "text-sm font-semibold text-foreground leading-snug line-clamp-2",
+                        "{email.subject}"
+                    }
+                    span { class: "text-xs text-muted mt-1 truncate tabular-nums",
+                        if short_date.is_empty() {
+                            "{email.sender}"
+                        } else {
+                            "{email.sender} · {short_date}"
+                        }
+                    }
+                }
+            }
+
+            button {
+                r#type: "button",
+                class: "min-h-10 px-4 py-2 rounded-full bg-cta hover:bg-cta-hover text-cta-foreground text-xs font-semibold shrink-0 shadow-xs transition-all active:scale-[0.97]",
+                aria_label: "Tag email {email.subject} to a trip",
+                onclick: move |_| on_tag.call(id_for_tag.clone()),
                 "Tag it"
             }
         }

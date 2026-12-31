@@ -1,28 +1,31 @@
 use std::collections::HashMap;
 
 use dioxus::prelude::*;
+use dioxus_free_icons::icons::ld_icons::{
+    LdChevronDown, LdChevronUp, LdEye, LdEyeOff, LdMonitor, LdMoon, LdPlus, LdRefreshCw, LdSun,
+    LdTrash2, LdWifi, LdWifiOff, LdX,
+};
+use dioxus_free_icons::Icon;
 
 use crate::api::{
     get_classifiers, reset_classifiers, update_classifiers, CategoryRule, ClassifiersConfig,
 };
 use crate::components::app_header::AppHeader;
-use crate::components::bottom_nav::BottomNavBar;
-use crate::components::button::Button;
-use crate::components::input::Input;
-use crate::config::{save_config, validate_server, APP_CONFIG};
+use crate::components::brand::CategoryIcon;
+use crate::components::dialogs::ConfirmDialog;
+use crate::config::{
+    save_config, set_theme, validate_server, ConnectionStatus, ThemePreference, APP_CONFIG,
+    CONNECTION_STATUS, THEME_PREF,
+};
 use crate::notification::{notify_error, notify_success};
+use crate::types::Category;
+use crate::utils::{friendly_api_error, strip_emoji_tokens};
+use crate::CLASSIFIERS;
 
-fn parse_csv(input: &str) -> Vec<String> {
-    input
-        .split(',')
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .collect()
-}
-
-fn to_csv(items: &[String]) -> String {
-    items.join(", ")
+#[derive(Clone, PartialEq)]
+enum PendingSettingsConfirm {
+    RemoveCategory(String),
+    ResetClassifiers,
 }
 
 #[component]
@@ -30,7 +33,8 @@ pub fn Settings() -> Element {
     let config = APP_CONFIG();
     let mut server_url = use_signal(|| config.server_url.clone());
     let mut api_key = use_signal(|| config.api_key.clone());
-    let mut loading = use_signal(|| false);
+    let mut show_api_key = use_signal(|| false);
+    let mut connecting = use_signal(|| false);
 
     let mut classifier_loading = use_signal(|| true);
     let mut classifier_saving = use_signal(|| false);
@@ -38,46 +42,65 @@ pub fn Settings() -> Element {
         categories: HashMap::new(),
         category_titles: HashMap::new(),
     });
+    let mut expanded_category = use_signal(|| Option::<String>::None);
     let mut new_category = use_signal(String::new);
+    let mut draft_domain = use_signal(String::new);
+    let mut draft_keyword = use_signal(String::new);
+    let mut pending_confirm = use_signal(|| Option::<PendingSettingsConfirm>::None);
 
+    // Sync inputs if config finishes loading from localStorage after mount
     use_effect(move || {
+        let cfg = APP_CONFIG();
+        if server_url().is_empty() && !cfg.server_url.is_empty() {
+            server_url.set(cfg.server_url.clone());
+            api_key.set(cfg.api_key.clone());
+        }
+    });
+
+    // Load classifiers & check server status when configured
+    use_effect(move || {
+        let cfg = APP_CONFIG();
+        if cfg.server_url.trim().is_empty() {
+            classifier_loading.set(false);
+            return;
+        }
         spawn(async move {
             match get_classifiers().await {
-                Ok(cfg) => classifiers.set(cfg),
-                Err(e) => notify_error(format!("Failed to load classifiers: {e}")),
+                Ok(loaded) => {
+                    *CONNECTION_STATUS.write() = ConnectionStatus::Connected;
+                    *CLASSIFIERS.write() = Some(loaded.clone());
+                    classifiers.set(loaded);
+                }
+                Err(e) => {
+                    *CONNECTION_STATUS.write() = ConnectionStatus::Offline(friendly_api_error(&e));
+                }
             }
             classifier_loading.set(false);
         });
     });
 
-    let masked_key = {
-        let key = config.api_key.clone();
-        if key.len() > 4 {
-            format!("{}****", &key[..4])
-        } else if !key.is_empty() {
-            "****".to_string()
-        } else {
-            String::new()
-        }
-    };
-
     let on_save_connection = move |_| {
         spawn(async move {
-            let url = server_url();
-            let key = api_key();
+            let url = server_url().trim().to_string();
+            let key = api_key().trim().to_string();
             if url.is_empty() {
                 notify_error("Server URL is required");
                 return;
             }
-            loading.set(true);
+            connecting.set(true);
             match validate_server(&url, &key).await {
                 Ok(()) => {
                     save_config(&url, &key).await;
-                    notify_success("Connected successfully!");
+                    notify_success("Connected to Voyage server");
+                    if let Ok(loaded) = get_classifiers().await {
+                        *CLASSIFIERS.write() = Some(loaded.clone());
+                        classifiers.set(loaded);
+                        classifier_loading.set(false);
+                    }
                 }
                 Err(e) => notify_error(format!("Connection failed: {e}")),
             }
-            loading.set(false);
+            connecting.set(false);
         });
     };
 
@@ -87,143 +110,423 @@ pub fn Settings() -> Element {
             let cfg = classifiers();
             match update_classifiers(&cfg).await {
                 Ok(saved) => {
+                    *CLASSIFIERS.write() = Some(saved.clone());
                     classifiers.set(saved);
-                    notify_success("Classifier settings saved");
+                    notify_success("Classifier rules saved");
                 }
-                Err(e) => notify_error(format!("Failed to save classifiers: {e}")),
+                Err(e) => notify_error(friendly_api_error(&e)),
             }
             classifier_saving.set(false);
         });
     };
 
-    let on_reset_classifiers = move |_| {
-        spawn(async move {
-            classifier_saving.set(true);
-            match reset_classifiers().await {
-                Ok(defaults) => {
-                    classifiers.set(defaults);
-                    notify_success("Classifier settings reset to defaults");
+    let on_confirm_dialog = move |_| {
+        let Some(action) = pending_confirm() else {
+            return;
+        };
+        match action {
+            PendingSettingsConfirm::RemoveCategory(cat) => {
+                let mut cfg = classifiers();
+                cfg.categories.remove(&cat);
+                cfg.category_titles.remove(&cat);
+                classifiers.set(cfg);
+                if expanded_category().as_deref() == Some(cat.as_str()) {
+                    expanded_category.set(None);
                 }
-                Err(e) => notify_error(format!("Failed to reset classifiers: {e}")),
+                pending_confirm.set(None);
+                notify_success("Category removed (tap Save to apply)");
             }
-            classifier_saving.set(false);
-        });
+            PendingSettingsConfirm::ResetClassifiers => {
+                pending_confirm.set(None);
+                spawn(async move {
+                    classifier_saving.set(true);
+                    match reset_classifiers().await {
+                        Ok(defaults) => {
+                            *CLASSIFIERS.write() = Some(defaults.clone());
+                            classifiers.set(defaults);
+                            notify_success("Classifiers reset to defaults");
+                        }
+                        Err(e) => notify_error(friendly_api_error(&e)),
+                    }
+                    classifier_saving.set(false);
+                });
+            }
+        }
+    };
+
+    let current_theme = THEME_PREF();
+    let status = CONNECTION_STATUS();
+
+    let (confirm_title, confirm_msg, confirm_cta) = match pending_confirm() {
+        Some(PendingSettingsConfirm::RemoveCategory(ref cat)) => (
+            "Remove category?".to_string(),
+            format!(
+                "Remove \"{}\" and its matching rules? You can still undo before tapping Save.",
+                cat.replace('_', " ")
+            ),
+            "Remove".to_string(),
+        ),
+        Some(PendingSettingsConfirm::ResetClassifiers) => (
+            "Reset classifiers to defaults?".to_string(),
+            "All custom domains and subject keywords will be replaced with Voyage's built-in travel rules."
+                .to_string(),
+            "Reset Rules".to_string(),
+        ),
+        None => (String::new(), String::new(), String::new()),
     };
 
     rsx! {
-        div { class: "flex flex-col min-h-screen bg-background",
-            AppHeader {}
-            div { class: "flex-1 overflow-y-auto px-4 pt-4 pb-20",
-                h1 { class: "text-2xl font-bold text-foreground mb-6", "Settings" }
+        div { class: "flex flex-col min-h-full bg-background",
+            AppHeader { title: Some("Settings".to_string()) }
 
-                div { class: "bg-card rounded-xl border border-border p-4 mb-4",
-                    h2 { class: "text-lg font-semibold text-foreground mb-4", "Server Connection" }
+            div { class: "w-full max-w-lg mx-auto px-4 pt-5 pb-8 space-y-5",
+                // 1. Appearance (System / Light / Dark segmented control)
+                section { class: "voyage-card rounded-2xl p-4",
+                    div { class: "mb-3",
+                        h2 { class: "text-base font-bold text-foreground", "Appearance" }
+                        p { class: "text-xs text-muted mt-0.5", "Follow your device theme or lock Light or Dark mode" }
+                    }
 
-                    div { class: "flex flex-col gap-4",
-                        div { class: "flex flex-col gap-1",
-                            label { class: "text-sm font-medium text-foreground", "Server URL" }
-                            Input {
+                    div {
+                        class: "grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-surface-subtle border border-border",
+                        role: "radiogroup",
+                        aria_label: "Theme appearance",
+                        for pref in [ThemePreference::System, ThemePreference::Light, ThemePreference::Dark] {
+                            {
+                                let active = current_theme == pref;
+                                let btn_class = if active {
+                                    "min-h-11 rounded-lg bg-card text-primary font-semibold shadow-xs border border-border flex items-center justify-center gap-1.5 text-xs transition-all"
+                                } else {
+                                    "min-h-11 rounded-lg text-muted hover:text-foreground font-medium flex items-center justify-center gap-1.5 text-xs transition-colors"
+                                };
+                                rsx! {
+                                    button {
+                                        key: "{pref.as_str()}",
+                                        r#type: "button",
+                                        role: "radio",
+                                        aria_checked: "{active}",
+                                        class: "{btn_class}",
+                                        onclick: move |_| set_theme(pref),
+                                        match pref {
+                                            ThemePreference::System => rsx! { Icon { icon: LdMonitor, width: 15, height: 15 } },
+                                            ThemePreference::Light => rsx! { Icon { icon: LdSun, width: 15, height: 15 } },
+                                            ThemePreference::Dark => rsx! { Icon { icon: LdMoon, width: 15, height: 15 } },
+                                        }
+                                        span { "{pref.label()}" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Server Connection with live status badge
+                section { class: "voyage-card rounded-2xl p-4",
+                    div { class: "flex items-center justify-between gap-2 mb-4",
+                        div {
+                            h2 { class: "text-base font-bold text-foreground", "Server Connection" }
+                            p { class: "text-xs text-muted mt-0.5", "Self-hosted Voyage backend API" }
+                        }
+
+                        match &status {
+                            ConnectionStatus::Connected => rsx! {
+                                span { class: "inline-flex items-center gap-1.5 rounded-full bg-success/15 text-success px-2.5 py-1 text-xs font-semibold shrink-0",
+                                    Icon { icon: LdWifi, width: 13, height: 13 }
+                                    "Connected"
+                                }
+                            },
+                            ConnectionStatus::Offline(_) => rsx! {
+                                span { class: "inline-flex items-center gap-1.5 rounded-full bg-danger-surface border border-danger-border text-danger px-2.5 py-1 text-xs font-semibold shrink-0",
+                                    Icon { icon: LdWifiOff, width: 13, height: 13 }
+                                    "Offline"
+                                }
+                            },
+                            ConnectionStatus::Unconfigured => rsx! {
+                                span { class: "inline-flex items-center rounded-full bg-surface-subtle text-muted px-2.5 py-1 text-xs font-medium shrink-0",
+                                    "Not configured"
+                                }
+                            },
+                            ConnectionStatus::Unknown => rsx! {},
+                        }
+                    }
+
+                    div { class: "space-y-3.5",
+                        div {
+                            label { class: "block text-xs font-semibold text-foreground mb-1.5",
+                                "Server URL"
+                            }
+                            input {
                                 r#type: "url",
-                                placeholder: "https://your-server.example.com",
+                                class: "input",
+                                placeholder: "https://voyage.example.com",
                                 value: "{server_url}",
                                 oninput: move |e: FormEvent| server_url.set(e.value()),
                             }
                         }
-                        div { class: "flex flex-col gap-1",
-                            label { class: "text-sm font-medium text-foreground", "API Key" }
-                            if !masked_key.is_empty() {
-                                p { class: "text-muted text-xs", "Current: {masked_key}" }
+
+                        div {
+                            label { class: "block text-xs font-semibold text-foreground mb-1.5",
+                                "API Key"
                             }
-                            Input {
-                                r#type: "password",
-                                placeholder: "Enter new API key",
-                                value: "{api_key}",
-                                oninput: move |e: FormEvent| api_key.set(e.value()),
+                            div { class: "relative flex items-center",
+                                input {
+                                    r#type: if show_api_key() { "text" } else { "password" },
+                                    class: "input pr-12",
+                                    placeholder: "Optional server API key",
+                                    value: "{api_key}",
+                                    oninput: move |e: FormEvent| api_key.set(e.value()),
+                                }
+                                button {
+                                    r#type: "button",
+                                    class: "absolute right-1 w-10 h-10 rounded-lg flex items-center justify-center text-muted hover:text-foreground transition-colors",
+                                    aria_label: if show_api_key() { "Hide API key" } else { "Show API key" },
+                                    onclick: move |_| show_api_key.set(!show_api_key()),
+                                    if show_api_key() {
+                                        Icon { icon: LdEyeOff, width: 17, height: 17 }
+                                    } else {
+                                        Icon { icon: LdEye, width: 17, height: 17 }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    div { class: "mt-4",
-                        Button {
-                            onclick: on_save_connection,
-                            class: "w-full bg-cta text-white rounded-lg py-3 font-semibold",
-                            if loading() { "Connecting..." } else { "Save & Connect" }
-                        }
+                    button {
+                        r#type: "button",
+                        class: "mt-4 w-full min-h-12 rounded-full bg-cta hover:bg-cta-hover text-cta-foreground font-semibold text-sm shadow-xs transition-all active:scale-[0.98] disabled:opacity-55",
+                        disabled: connecting(),
+                        onclick: on_save_connection,
+                        if connecting() { "Connecting..." } else { "Save & Connect" }
                     }
                 }
 
-                div { class: "bg-card rounded-xl border border-border p-4 mb-4",
-                    h2 { class: "text-lg font-semibold text-foreground mb-1", "Classifier Rules" }
-                    p { class: "text-sm text-muted mb-4", "Edit domains and subject keywords per category. Use comma-separated values." }
+                // 3. Email Classifiers (collapsible accordion rows + interactive token chip editors)
+                section { class: "voyage-card rounded-2xl p-4",
+                    div { class: "mb-4",
+                        h2 { class: "text-base font-bold text-foreground", "Email Classifiers" }
+                        p { class: "text-xs text-muted mt-0.5",
+                            "Customize sender domains and subject keywords used to detect travel emails"
+                        }
+                    }
 
                     if classifier_loading() {
-                        p { class: "text-sm text-muted", "Loading classifier settings..." }
+                        div { class: "space-y-2.5 animate-pulse",
+                            for i in 0..3 {
+                                div {
+                                    key: "cls-skel-{i}",
+                                    class: "h-14 rounded-xl bg-surface-subtle",
+                                }
+                            }
+                        }
+                    } else if classifiers().categories.is_empty() && config.server_url.trim().is_empty() {
+                        p { class: "text-sm text-muted py-2",
+                            "Connect your Voyage server above to manage classifier rules."
+                        }
                     } else {
                         {
                             let mut category_names = classifiers().categories.keys().cloned().collect::<Vec<_>>();
                             category_names.sort();
                             rsx! {
-                                div { class: "flex flex-col gap-3",
+                                div { class: "divide-y divide-border rounded-xl border border-border overflow-hidden bg-background/40",
                                     for category in category_names {
                                         {
                                             let cfg_snapshot = classifiers();
-                                            let rule = cfg_snapshot.categories.get(&category).cloned().unwrap_or(CategoryRule { domains: vec![], subject_keywords: vec![] });
-                                            let category_title = cfg_snapshot
-                                                .category_titles
+                                            let rule = cfg_snapshot
+                                                .categories
                                                 .get(&category)
                                                 .cloned()
-                                                .unwrap_or_else(|| category.replace('_', " "));
-                                            let domains_csv = to_csv(&rule.domains);
-                                            let keywords_csv = to_csv(&rule.subject_keywords);
-                                            rsx! {
-                                                div { key: "{category}", class: "border border-border rounded-lg p-3",
-                                                    div { class: "flex items-center justify-between mb-2",
-                                                        h3 { class: "font-semibold text-foreground", "{category_title}" }
-                                                        button {
-                                                            class: "text-xs text-red-400",
-                                                            onclick: {
-                                                                let category = category.clone();
-                                                                move |_| {
-                                                                    let mut cfg = classifiers();
-                                                                    cfg.categories.remove(&category);
-                                                                    classifiers.set(cfg);
-                                                                }
-                                                            },
-                                                            "Remove"
-                                                        }
+                                                .unwrap_or(CategoryRule {
+                                                    domains: vec![],
+                                                    subject_keywords: vec![],
+                                                });
+                                            let clean_title = cfg_snapshot
+                                                .category_titles
+                                                .get(&category)
+                                                .map(|s| strip_emoji_tokens(s))
+                                                .filter(|s| !s.is_empty())
+                                                .unwrap_or_else(|| {
+                                                    let s = category.replace('_', " ");
+                                                    let mut chars = s.chars();
+                                                    match chars.next() {
+                                                        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+                                                        None => s,
                                                     }
+                                                });
+                                            let is_expanded = expanded_category().as_deref() == Some(category.as_str());
+                                            let cat_toggle = category.clone();
+                                            let cat_remove = category.clone();
+                                            let cat_add_domain = category.clone();
+                                            let cat_add_kw = category.clone();
+                                            let domain_count = rule.domains.len();
+                                            let kw_count = rule.subject_keywords.len();
+                                            let cat_enum = Category::from_key(&category);
+                                            let cat_pill_cls = cat_enum.pill_class();
 
-                                                    div { class: "mb-2",
-                                                        label { class: "text-xs text-muted", "Domains" }
-                                                        Input {
-                                                            r#type: "text",
-                                                            placeholder: "delta.com, united.com",
-                                                            value: "{domains_csv}",
-                                                            oninput: {
-                                                                let category = category.clone();
-                                                                move |e: FormEvent| {
-                                                                    let mut cfg = classifiers();
-                                                                    let entry = cfg.categories.entry(category.clone()).or_insert(CategoryRule { domains: vec![], subject_keywords: vec![] });
-                                                                    entry.domains = parse_csv(&e.value());
-                                                                    classifiers.set(cfg);
-                                                                }
+                                            rsx! {
+                                                div { key: "{category}",
+                                                    // Accordion header row
+                                                    button {
+                                                        r#type: "button",
+                                                        class: "w-full min-h-14 px-3.5 py-3 flex items-center gap-3 text-left hover:bg-surface-subtle/60 transition-colors",
+                                                        aria_expanded: "{is_expanded}",
+                                                        onclick: move |_| {
+                                                            draft_domain.set(String::new());
+                                                            draft_keyword.set(String::new());
+                                                            if expanded_category().as_deref() == Some(cat_toggle.as_str()) {
+                                                                expanded_category.set(None);
+                                                            } else {
+                                                                expanded_category.set(Some(cat_toggle.clone()));
+                                                            }
+                                                        },
+                                                        div { class: "w-8 h-8 rounded-full flex items-center justify-center shrink-0 {cat_pill_cls}",
+                                                            CategoryIcon { category: cat_enum, size: 15 }
+                                                        }
+                                                        div { class: "flex-1 min-w-0",
+                                                            p { class: "text-sm font-semibold text-foreground truncate", "{clean_title}" }
+                                                            p { class: "text-xs text-muted tabular-nums",
+                                                                "{domain_count} domains · {kw_count} keywords"
                                                             }
                                                         }
+                                                        if is_expanded {
+                                                            Icon { icon: LdChevronUp, width: 18, height: 18, class: "text-muted shrink-0" }
+                                                        } else {
+                                                            Icon { icon: LdChevronDown, width: 18, height: 18, class: "text-muted shrink-0" }
+                                                        }
                                                     }
 
-                                                    div {
-                                                        label { class: "text-xs text-muted", "Subject keywords" }
-                                                        Input {
-                                                            r#type: "text",
-                                                            placeholder: "boarding pass, itinerary",
-                                                            value: "{keywords_csv}",
-                                                            oninput: {
-                                                                let category = category.clone();
-                                                                move |e: FormEvent| {
-                                                                    let mut cfg = classifiers();
-                                                                    let entry = cfg.categories.entry(category.clone()).or_insert(CategoryRule { domains: vec![], subject_keywords: vec![] });
-                                                                    entry.subject_keywords = parse_csv(&e.value());
-                                                                    classifiers.set(cfg);
+                                                    // Expanded interactive chip editor
+                                                    if is_expanded {
+                                                        div { class: "px-3.5 pb-4 pt-2 bg-card space-y-4 border-t border-border",
+                                                            // Domains token chips
+                                                            div {
+                                                                label { class: "block text-xs font-semibold text-foreground mb-2",
+                                                                    "Sender domains"
+                                                                }
+                                                                div { class: "flex flex-wrap gap-1.5 mb-2",
+                                                                    for dom in rule.domains.iter() {
+                                                                        {
+                                                                            let dom_val = dom.clone();
+                                                                            let cat_del = category.clone();
+                                                                            rsx! {
+                                                                                span {
+                                                                                    key: "dom-{dom}",
+                                                                                    class: "inline-flex items-center gap-1 rounded-full bg-surface-subtle border border-border px-2.5 py-1 text-xs font-medium text-foreground",
+                                                                                    span { "{dom}" }
+                                                                                    button {
+                                                                                        r#type: "button",
+                                                                                        class: "w-5 h-5 rounded-full flex items-center justify-center text-muted hover:text-danger transition-colors",
+                                                                                        aria_label: "Remove domain {dom}",
+                                                                                        onclick: move |_| {
+                                                                                            let mut cfg = classifiers();
+                                                                                            if let Some(entry) = cfg.categories.get_mut(&cat_del) {
+                                                                                                entry.domains.retain(|d| d != &dom_val);
+                                                                                            }
+                                                                                            classifiers.set(cfg);
+                                                                                        },
+                                                                                        Icon { icon: LdX, width: 12, height: 12 }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                div { class: "flex gap-2",
+                                                                    input {
+                                                                        r#type: "text",
+                                                                        class: "input text-xs",
+                                                                        placeholder: "Add domain (e.g. delta.com)",
+                                                                        value: "{draft_domain}",
+                                                                        oninput: move |e| draft_domain.set(e.value()),
+                                                                    }
+                                                                    button {
+                                                                        r#type: "button",
+                                                                        class: "min-h-11 px-3.5 rounded-xl border border-border-strong bg-surface-subtle text-foreground text-xs font-semibold hover:border-primary shrink-0",
+                                                                        onclick: move |_| {
+                                                                            let val = draft_domain().trim().to_ascii_lowercase();
+                                                                            if val.is_empty() { return; }
+                                                                            let mut cfg = classifiers();
+                                                                            let entry = cfg.categories.entry(cat_add_domain.clone()).or_insert(CategoryRule { domains: vec![], subject_keywords: vec![] });
+                                                                            if !entry.domains.contains(&val) {
+                                                                                entry.domains.push(val);
+                                                                            }
+                                                                            classifiers.set(cfg);
+                                                                            draft_domain.set(String::new());
+                                                                        },
+                                                                        "Add"
+                                                                    }
+                                                                }
+                                                            }
+
+                                                            // Keywords token chips
+                                                            div {
+                                                                label { class: "block text-xs font-semibold text-foreground mb-2",
+                                                                    "Subject keywords"
+                                                                }
+                                                                div { class: "flex flex-wrap gap-1.5 mb-2",
+                                                                    for kw in rule.subject_keywords.iter() {
+                                                                        {
+                                                                            let kw_val = kw.clone();
+                                                                            let cat_del = category.clone();
+                                                                            rsx! {
+                                                                                span {
+                                                                                    key: "kw-{kw}",
+                                                                                    class: "inline-flex items-center gap-1 rounded-full bg-surface-subtle border border-border px-2.5 py-1 text-xs font-medium text-foreground",
+                                                                                    span { "{kw}" }
+                                                                                    button {
+                                                                                        r#type: "button",
+                                                                                        class: "w-5 h-5 rounded-full flex items-center justify-center text-muted hover:text-danger transition-colors",
+                                                                                        aria_label: "Remove keyword {kw}",
+                                                                                        onclick: move |_| {
+                                                                                            let mut cfg = classifiers();
+                                                                                            if let Some(entry) = cfg.categories.get_mut(&cat_del) {
+                                                                                                entry.subject_keywords.retain(|k| k != &kw_val);
+                                                                                            }
+                                                                                            classifiers.set(cfg);
+                                                                                        },
+                                                                                        Icon { icon: LdX, width: 12, height: 12 }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                div { class: "flex gap-2",
+                                                                    input {
+                                                                        r#type: "text",
+                                                                        class: "input text-xs",
+                                                                        placeholder: "Add keyword (e.g. boarding pass)",
+                                                                        value: "{draft_keyword}",
+                                                                        oninput: move |e| draft_keyword.set(e.value()),
+                                                                    }
+                                                                    button {
+                                                                        r#type: "button",
+                                                                        class: "min-h-11 px-3.5 rounded-xl border border-border-strong bg-surface-subtle text-foreground text-xs font-semibold hover:border-primary shrink-0",
+                                                                        onclick: move |_| {
+                                                                            let val = draft_keyword().trim().to_string();
+                                                                            if val.is_empty() { return; }
+                                                                            let mut cfg = classifiers();
+                                                                            let entry = cfg.categories.entry(cat_add_kw.clone()).or_insert(CategoryRule { domains: vec![], subject_keywords: vec![] });
+                                                                            if !entry.subject_keywords.contains(&val) {
+                                                                                entry.subject_keywords.push(val);
+                                                                            }
+                                                                            classifiers.set(cfg);
+                                                                            draft_keyword.set(String::new());
+                                                                        },
+                                                                        "Add"
+                                                                    }
+                                                                }
+                                                            }
+
+                                                            // Protected Remove button
+                                                            div { class: "pt-2 border-t border-border flex justify-end",
+                                                                button {
+                                                                    r#type: "button",
+                                                                    class: "inline-flex items-center gap-1.5 min-h-10 px-3 rounded-full text-xs font-semibold text-danger hover:bg-danger-surface transition-colors",
+                                                                    onclick: move |_| {
+                                                                        pending_confirm.set(Some(PendingSettingsConfirm::RemoveCategory(cat_remove.clone())));
+                                                                    },
+                                                                    Icon { icon: LdTrash2, width: 14, height: 14 }
+                                                                    "Remove category"
                                                                 }
                                                             }
                                                         }
@@ -236,48 +539,75 @@ pub fn Settings() -> Element {
                             }
                         }
 
-                        div { class: "mt-4 border-t border-border pt-4",
-                            label { class: "text-xs text-muted", "Add category" }
-                            div { class: "flex gap-2 mt-1",
-                                Input {
+                        // Add new category row
+                        div { class: "mt-4 pt-4 border-t border-border",
+                            label { class: "block text-xs font-semibold text-foreground mb-1.5",
+                                "Add custom category"
+                            }
+                            div { class: "flex gap-2",
+                                input {
                                     r#type: "text",
-                                    placeholder: "example: train",
+                                    class: "input",
+                                    placeholder: "e.g. train",
                                     value: "{new_category}",
                                     oninput: move |e: FormEvent| new_category.set(e.value()),
                                 }
-                                Button {
-                                    class: "px-4",
+                                button {
+                                    r#type: "button",
+                                    class: "inline-flex items-center gap-1 min-h-11 px-4 rounded-xl border border-border-strong bg-surface-subtle text-foreground text-xs font-semibold hover:border-primary shrink-0",
                                     onclick: move |_| {
                                         let name = new_category().trim().to_lowercase().replace(' ', "_");
                                         if name.is_empty() {
                                             return;
                                         }
                                         let mut cfg = classifiers();
-                                        cfg.categories.entry(name).or_insert(CategoryRule { domains: vec![], subject_keywords: vec![] });
+                                        cfg.categories.entry(name.clone()).or_insert(CategoryRule {
+                                            domains: vec![],
+                                            subject_keywords: vec![],
+                                        });
                                         classifiers.set(cfg);
+                                        expanded_category.set(Some(name));
                                         new_category.set(String::new());
                                     },
+                                    Icon { icon: LdPlus, width: 14, height: 14 }
                                     "Add"
                                 }
                             }
                         }
 
-                        div { class: "mt-4 flex gap-2",
-                            Button {
+                        // Save & Reset actions
+                        div { class: "mt-4 flex gap-2.5",
+                            button {
+                                r#type: "button",
+                                class: "flex-1 min-h-12 rounded-full bg-cta hover:bg-cta-hover text-cta-foreground font-semibold text-sm shadow-xs transition-all active:scale-[0.98] disabled:opacity-55",
+                                disabled: classifier_saving(),
                                 onclick: on_save_classifiers,
-                                class: "flex-1 bg-cta text-white rounded-lg py-3 font-semibold",
                                 if classifier_saving() { "Saving..." } else { "Save Classifiers" }
                             }
-                            Button {
-                                onclick: on_reset_classifiers,
-                                class: "flex-1 rounded-lg py-3 font-semibold",
-                                "Reset to Defaults"
+                            button {
+                                r#type: "button",
+                                class: "inline-flex items-center justify-center gap-1.5 min-h-12 px-4 rounded-full border border-border-strong bg-card text-foreground hover:bg-surface-subtle font-semibold text-sm transition-colors disabled:opacity-55",
+                                disabled: classifier_saving(),
+                                onclick: move |_| {
+                                    pending_confirm.set(Some(PendingSettingsConfirm::ResetClassifiers));
+                                },
+                                Icon { icon: LdRefreshCw, width: 15, height: 15 }
+                                "Reset"
                             }
                         }
                     }
                 }
             }
-            BottomNavBar { active_tab: "settings".to_string() }
+
+            ConfirmDialog {
+                open: pending_confirm().is_some(),
+                title: confirm_title,
+                message: confirm_msg,
+                confirm_label: confirm_cta,
+                busy: classifier_saving(),
+                on_cancel: move |_| pending_confirm.set(None),
+                on_confirm: on_confirm_dialog,
+            }
         }
     }
 }

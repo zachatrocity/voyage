@@ -1,71 +1,8 @@
 use dioxus::prelude::*;
 
-use crate::types::{Category, Email};
-
-fn format_email_datetime(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let (date_part, time_part) = match trimmed.split_once('T') {
-        Some((d, t)) => (d, Some(t)),
-        None => return trimmed.to_string(),
-    };
-
-    let mut date_parts = date_part.split('-');
-    let (year, month, day) = match (date_parts.next(), date_parts.next(), date_parts.next()) {
-        (Some(y), Some(m), Some(d)) => (y, m, d.trim_start_matches('0')),
-        _ => return trimmed.to_string(),
-    };
-
-    let month_name = match month {
-        "01" => "Jan",
-        "02" => "Feb",
-        "03" => "Mar",
-        "04" => "Apr",
-        "05" => "May",
-        "06" => "Jun",
-        "07" => "Jul",
-        "08" => "Aug",
-        "09" => "Sep",
-        "10" => "Oct",
-        "11" => "Nov",
-        "12" => "Dec",
-        _ => return trimmed.to_string(),
-    };
-
-    let formatted_date = format!("{month_name} {}, {year}", if day.is_empty() { "0" } else { day });
-
-    let Some(tp) = time_part else {
-        return formatted_date;
-    };
-
-    let time_token = tp
-        .split(['Z', '+', '-'])
-        .next()
-        .unwrap_or("")
-        .trim();
-    let mut hm = time_token.split(':');
-    let (hour_str, minute_str) = match (hm.next(), hm.next()) {
-        (Some(h), Some(m)) => (h, m),
-        _ => return formatted_date,
-    };
-
-    let hour24 = match hour_str.parse::<u32>() {
-        Ok(h) if h < 24 => h,
-        _ => return formatted_date,
-    };
-    let minute = match minute_str.parse::<u32>() {
-        Ok(m) if m < 60 => m,
-        _ => return formatted_date,
-    };
-
-    let (hour12, meridiem) = match hour24 {
-        0 => (12, "AM"),
-        1..=11 => (hour24, "AM"),
-        12 => (12, "PM"),
-        _ => (hour24 - 12, "PM"),
-    };
-
-    format!("{formatted_date} at {hour12}:{minute:02} {meridiem}")
-}
+use crate::components::brand::{CategoryCircle, CategoryPill, ConfirmationChip};
+use crate::types::Email;
+use crate::utils::{extract_confirmation_code, format_email_date_lines, parse_sender};
 
 #[component]
 pub fn EmailDetailCard(
@@ -75,52 +12,65 @@ pub fn EmailDetailCard(
     loading_full_body: bool,
 ) -> Element {
     let body_text = full_body.unwrap_or_else(|| email.body_preview.clone());
-    let formatted_date = format_email_datetime(&email.date);
+    let (date_line, time_line) = format_email_date_lines(&email.date);
+    let (display_sender, display_email) = parse_sender(&email.sender, &email.sender_email);
 
-    let emoji = match email.category {
-        Category::Flight => "✈️",
-        Category::Hotel => "🏨",
-        Category::CarRental => "🚗",
-        Category::Cruise => "🚢",
-        Category::Activity => "🎡",
-        Category::Other => "📧",
-    };
+    let confirmation_code = extract_confirmation_code(&format!(
+        "{}\n{}\n{}",
+        email.subject, email.body_preview, body_text
+    ));
 
     rsx! {
-        div { class: "bg-card rounded-xl shadow-sm mx-4 mt-4 p-4",
-            // Sender row
-            div { class: "flex items-center gap-3 mb-3",
-                div { class: "w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-lg shrink-0",
-                    "{emoji}"
-                }
+        article { class: "voyage-card rounded-2xl mx-4 mt-4 p-5",
+            // Sender + 2-line date/time row
+            div { class: "flex items-start gap-3 mb-4",
+                CategoryCircle { category: email.category.clone(), size_px: 44, icon_size: 20 }
+
                 div { class: "flex-1 min-w-0",
-                    p { class: "text-sm font-semibold text-foreground truncate", "{email.sender}" }
-                    p { class: "text-xs text-muted truncate", "{email.sender_email}" }
+                    p { class: "text-sm font-bold text-foreground truncate", "{display_sender}" }
+                    if let Some(addr) = display_email {
+                        p { class: "text-xs text-muted truncate mt-0.5", "{addr}" }
+                    }
                 }
-                span { class: "text-xs text-muted shrink-0", "{formatted_date}" }
+
+                div { class: "text-right shrink-0 tabular-nums",
+                    p { class: "text-xs font-medium text-muted", "{date_line}" }
+                    if let Some(time) = time_line {
+                        p { class: "text-xs text-muted/85 mt-0.5", "{time}" }
+                    }
+                }
             }
 
-            // Subject
-            h2 { class: "text-base font-bold text-foreground mb-2", "{email.subject}" }
-
-            // Category badge
-            span { class: "text-xs border border-primary/30 text-primary rounded-full px-2 py-0.5 inline-block mb-3",
-                "{email.category.label()}"
+            // Bold display subject (matches comps' prominent 22px hierarchy)
+            h1 { class: "text-[22px] font-bold text-foreground leading-snug tracking-[-0.015em] mb-3",
+                "{email.subject}"
             }
 
-            // Body
-            div { class: "max-h-[52vh] overflow-y-auto pr-1",
+            // Category pill + copyable PNR confirmation code strip
+            div { class: "flex flex-wrap items-center gap-2 pb-4 mb-4 border-b border-border",
+                CategoryPill { category: email.category.clone() }
+                if let Some(code) = confirmation_code {
+                    ConfirmationChip { code }
+                }
+            }
+
+            // Natural full-page body (no nested max-h scroll trap!)
+            div {
                 if loading_full_body {
-                    p { class: "text-xs text-muted mb-2", "Loading full email…" }
+                    div { class: "space-y-2.5 animate-pulse py-1",
+                        div { class: "h-3.5 w-full rounded bg-surface-subtle" }
+                        div { class: "h-3.5 w-11/12 rounded bg-surface-subtle" }
+                        div { class: "h-3.5 w-4/5 rounded bg-surface-subtle" }
+                    }
                 }
 
                 if let Some(html) = full_html {
                     div {
-                        class: "text-sm text-foreground leading-relaxed break-words [&_a]:text-primary [&_a]:underline",
+                        class: "voyage-email-html voyage-email-html-frame",
                         dangerous_inner_html: "{html}",
                     }
                 } else {
-                    p { class: "text-sm text-muted leading-relaxed whitespace-pre-wrap break-words",
+                    p { class: "text-[15px] text-foreground/90 leading-[1.65] whitespace-pre-wrap break-words",
                         "{body_text}"
                     }
                 }
