@@ -78,6 +78,24 @@ pub fn EmailDetail() -> Element {
         }
     });
 
+    // Keep global TRIPS cache fresh when trips are loaded or created from EmailDetail
+    use_effect(move || {
+        if let Some(Ok(resp)) = &*trips_resource.read() {
+            let mapped: Vec<Trip> = resp
+                .trips
+                .iter()
+                .map(|t| Trip {
+                    id: t.id.clone(),
+                    name: t.name.clone(),
+                    date_range: t.date_range.clone(),
+                    email_count: t.email_count,
+                    confirmed_count: t.confirmed_count,
+                })
+                .collect();
+            *TRIPS.write() = mapped;
+        }
+    });
+
     let trips = use_memo(move || match &*trips_resource.read_unchecked() {
         Some(Ok(resp)) => resp
             .trips
@@ -133,8 +151,7 @@ pub fn EmailDetail() -> Element {
 
         saving_tag.set(true);
         spawn(async move {
-            let tag = format!("trip:{trip_id}");
-            match api::tag_email(&email_id, &tag).await {
+            match api::associate_email_trip(&email_id, &trip_id).await {
                 Ok(_) => {
                     notify_success("Tagged email to trip");
                     sheet_open.set(false);

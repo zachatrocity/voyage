@@ -103,8 +103,7 @@ pub fn Home() -> Element {
         };
         tagging_busy.set(true);
         spawn(async move {
-            let tag = format!("trip:{trip_id}");
-            match api::tag_email(&email.id, &tag).await {
+            match api::associate_email_trip(&email.id, &trip_id).await {
                 Ok(_) => {
                     notify_success("Added email to trip");
                     tagging_email.set(None);

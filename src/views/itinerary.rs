@@ -400,8 +400,7 @@ pub fn Itinerary() -> Element {
                                                         let eid = email_id.clone();
                                                         tagging_email_id.set(Some(eid.clone()));
                                                         spawn(async move {
-                                                            let tag = format!("trip:{tid}");
-                                                            match api::tag_email(&eid, &tag).await {
+                                                            match api::associate_email_trip(&eid, &tid).await {
                                                                 Ok(_) => {
                                                                     notify_success("Added email to itinerary");
                                                                     refresh_nonce += 1;
