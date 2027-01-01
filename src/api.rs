@@ -253,7 +253,7 @@ fn map_email(raw: gen::EmailResult) -> EmailResult {
     } else {
         parsed_cat
     };
-    let trip_id = raw.trip_id.or_else(|| {
+    let trip_id = raw.trip_id.filter(|s| !s.trim().is_empty()).or_else(|| {
         tags.iter()
             .find_map(|t| t.strip_prefix("trip:").map(|s| s.to_string()))
     });
