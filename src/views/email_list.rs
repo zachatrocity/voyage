@@ -1,53 +1,48 @@
 use dioxus::prelude::*;
-use dioxus_free_icons::icons::ld_icons::LdArrowLeft;
+use dioxus_free_icons::icons::ld_icons::{LdInbox, LdRefreshCw};
 use dioxus_free_icons::Icon;
 
-use crate::api::{self, ApiError};
+use crate::api;
+use crate::components::brand::{EmptyState, ErrorBanner, VoyageLogoMark};
 use crate::components::discovery_banner::DiscoveryBanner;
 use crate::components::email_list_item::EmailListItem;
 use crate::components::filter_chips::{FilterChip, FilterChips};
 use crate::components::search_bar::SearchBar;
-use crate::types::{Category, Email};
+use crate::types::{Category, Email, Trip};
+use crate::utils::{friendly_api_error, strip_emoji_tokens};
 use crate::Route;
-use crate::{CLASSIFIERS, EMAIL_LIST_FILTER, EMAIL_LIST_QUERY, SELECTED_EMAIL};
-
-fn category_key(category: &Category) -> &'static str {
-    match category {
-        Category::Flight => "flight",
-        Category::Hotel => "hotel",
-        Category::CarRental => "car_rental",
-        Category::Cruise => "cruise",
-        Category::Activity => "activity",
-        Category::Other => "other",
-    }
-}
+use crate::{CLASSIFIERS, EMAIL_LIST_FILTER, EMAIL_LIST_QUERY, SELECTED_EMAIL, TRIPS};
 
 fn filter_matches(category: &Category, active_filter: &str) -> bool {
-    active_filter == "all" || category_key(category) == active_filter
+    active_filter == "all" || category.key() == active_filter
 }
 
 fn fallback_title_for_category(key: &str) -> String {
     match key {
-        "flight" => "Flights ✈️".to_string(),
-        "hotel" => "Hotels 🏨".to_string(),
-        "car_rental" => "Car Rental 🚗".to_string(),
-        "cruise" => "Cruises 🚢".to_string(),
-        "activity" => "Activities 🎟️".to_string(),
-        "other" => "Other 📧".to_string(),
+        "flight" => "Flights".to_string(),
+        "hotel" => "Hotels".to_string(),
+        "car_rental" => "Car Rental".to_string(),
+        "cruise" => "Cruises".to_string(),
+        "activity" => "Activities".to_string(),
+        "other" => "Other".to_string(),
         _ => key
             .split('_')
             .map(|w| {
                 let mut chars = w.chars();
                 match chars.next() {
-                    Some(first) => {
-                        first.to_uppercase().collect::<String>() + chars.as_str()
-                    }
+                    Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
                     None => String::new(),
                 }
             })
             .collect::<Vec<_>>()
             .join(" "),
     }
+}
+
+fn clean_category_title(raw: Option<&String>, key: &str) -> String {
+    raw.map(|s| strip_emoji_tokens(s))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback_title_for_category(key))
 }
 
 fn chip_filters() -> Vec<FilterChip> {
@@ -58,26 +53,12 @@ fn chip_filters() -> Vec<FilterChip> {
 
     let cfg = CLASSIFIERS();
     let Some(cfg) = cfg.as_ref() else {
-        out.push(FilterChip {
-            key: "flight".to_string(),
-            label: fallback_title_for_category("flight"),
-        });
-        out.push(FilterChip {
-            key: "hotel".to_string(),
-            label: fallback_title_for_category("hotel"),
-        });
-        out.push(FilterChip {
-            key: "car_rental".to_string(),
-            label: fallback_title_for_category("car_rental"),
-        });
-        out.push(FilterChip {
-            key: "cruise".to_string(),
-            label: fallback_title_for_category("cruise"),
-        });
-        out.push(FilterChip {
-            key: "activity".to_string(),
-            label: fallback_title_for_category("activity"),
-        });
+        for key in ["flight", "hotel", "car_rental", "cruise", "activity"] {
+            out.push(FilterChip {
+                key: key.to_string(),
+                label: fallback_title_for_category(key),
+            });
+        }
         return out;
     };
 
@@ -86,11 +67,7 @@ fn chip_filters() -> Vec<FilterChip> {
         if cfg.categories.contains_key(key) {
             out.push(FilterChip {
                 key: key.to_string(),
-                label: cfg
-                    .category_titles
-                    .get(key)
-                    .cloned()
-                    .unwrap_or_else(|| fallback_title_for_category(key)),
+                label: clean_category_title(cfg.category_titles.get(key), key),
             });
         }
     }
@@ -105,27 +82,12 @@ fn chip_filters() -> Vec<FilterChip> {
 
     for key in extras {
         out.push(FilterChip {
-            label: cfg
-                .category_titles
-                .get(&key)
-                .cloned()
-                .unwrap_or_else(|| fallback_title_for_category(&key)),
+            label: clean_category_title(cfg.category_titles.get(&key), &key),
             key,
         });
     }
 
     out
-}
-
-/// Build a search query from a classifier category's subject keywords.
-fn query_from_classifier(category_key: &str) -> Option<String> {
-    let classifiers = CLASSIFIERS();
-    let cfg = classifiers.as_ref()?;
-    let rule = cfg.categories.get(category_key)?;
-    if rule.subject_keywords.is_empty() {
-        return None;
-    }
-    Some(rule.subject_keywords.join(" OR "))
 }
 
 fn to_ui_email(e: &api::EmailResult) -> Email {
@@ -145,28 +107,70 @@ fn to_ui_email(e: &api::EmailResult) -> Email {
 #[component]
 pub fn EmailList() -> Element {
     let navigator = use_navigator();
+    let mut debounced_query = use_signal(|| EMAIL_LIST_QUERY.read().clone());
+    let debounce_gen = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(0u64)));
+    let mut review_untagged_only = use_signal(|| false);
+    let mut refresh_nonce = use_signal(|| 0u64);
 
-    // Load classifiers once on mount so pill taps can use their terms.
+    // Load classifiers and trips cache once on mount if not yet populated
     use_effect(move || {
-        if CLASSIFIERS().is_none() {
+        if CLASSIFIERS.peek().is_none() {
             spawn(async move {
                 if let Ok(cfg) = api::get_classifiers().await {
                     *CLASSIFIERS.write() = Some(cfg);
                 }
             });
         }
+        if TRIPS.peek().is_empty() {
+            spawn(async move {
+                if let Ok(resp) = api::list_trips().await {
+                    let mapped: Vec<Trip> = resp
+                        .trips
+                        .into_iter()
+                        .map(|t| Trip {
+                            id: t.id,
+                            name: t.name,
+                            date_range: t.date_range,
+                            email_count: t.email_count,
+                            confirmed_count: t.confirmed_count,
+                        })
+                        .collect();
+                    *TRIPS.write() = mapped;
+                }
+            });
+        }
     });
 
+    // Debounce search query by 250ms to prevent request spam while typing
+    let raw_query = EMAIL_LIST_QUERY();
+    use_effect(use_reactive!(|(raw_query,)| {
+        let gen_counter = debounce_gen.clone();
+        let next_gen = gen_counter.get().wrapping_add(1);
+        gen_counter.set(next_gen);
+        spawn(async move {
+            if raw_query.trim().is_empty() {
+                if !debounced_query.peek().is_empty() {
+                    debounced_query.set(String::new());
+                }
+                return;
+            }
+            crate::utils::sleep_ms(250).await;
+            if gen_counter.get() == next_gen && *debounced_query.peek() != raw_query {
+                debounced_query.set(raw_query);
+            }
+        });
+    }));
+
+    // Load travel emails immediately on empty query, or run live search on non-empty query
     let emails_resource = use_resource(move || {
-        let query = EMAIL_LIST_QUERY();
+        let query = debounced_query();
+        let _nonce = refresh_nonce();
         async move {
             if query.trim().is_empty() {
-                return Ok(api::SearchResults {
-                    emails: vec![],
-                    total: 0,
-                });
+                api::list_travel_emails(Some(50)).await
+            } else {
+                api::search_emails(&query, Some(50)).await
             }
-            api::search_emails(&query, Some(50)).await
         }
     });
 
@@ -175,6 +179,7 @@ pub fn EmailList() -> Element {
             .emails
             .iter()
             .filter(|e| filter_matches(&e.category, &EMAIL_LIST_FILTER()))
+            .filter(|e| !review_untagged_only() || e.trip_id.is_none())
             .map(to_ui_email)
             .collect::<Vec<Email>>(),
         _ => Vec::new(),
@@ -186,90 +191,130 @@ pub fn EmailList() -> Element {
     });
 
     let search_error = use_memo(move || match &*emails_resource.read_unchecked() {
-        Some(Err(err)) => Some(match err {
-            ApiError::Network(msg) => format!("Network error: {msg}"),
-            ApiError::Decode(msg) => format!("Decode error: {msg}"),
-            ApiError::Server { status, message } => format!("Server error ({status}): {message}"),
-        }),
+        Some(Err(err)) => Some(friendly_api_error(err)),
         _ => None,
     });
 
-    let is_loading = use_memo(move || {
-        if EMAIL_LIST_QUERY().trim().is_empty() {
-            return false;
-        }
-        emails_resource.read_unchecked().is_none()
-    });
+    let is_loading = use_memo(move || emails_resource.read_unchecked().is_none());
+    let has_active_filters = !EMAIL_LIST_QUERY().trim().is_empty()
+        || EMAIL_LIST_FILTER() != "all"
+        || review_untagged_only();
 
     rsx! {
-        div { class: "flex flex-col h-full bg-background",
-            // Header
-            div { class: "bg-card border-b border-border px-4 py-3 flex items-center gap-3",
-                button { class: "text-muted",
-                    Icon { icon: LdArrowLeft, width: 20, height: 20 }
+        div { class: "flex flex-col min-h-full bg-background",
+            // Integrated Header + Pill Search Bar (top-level tab: no dead back button)
+            header { class: "sticky top-0 z-20 bg-card/95 backdrop-blur-md border-b border-border pt-safe shadow-xs",
+                div { class: "max-w-lg mx-auto",
+                    div { class: "px-4 pt-3 pb-1 flex items-center justify-between",
+                        div { class: "flex items-center gap-2",
+                            VoyageLogoMark { size: 22, class: "text-primary".to_string() }
+                            h1 { class: "text-xl font-bold tracking-[-0.02em] text-foreground",
+                                "Emails"
+                            }
+                        }
+
+                        button {
+                            r#type: "button",
+                            class: "w-11 h-11 -mr-2 rounded-full flex items-center justify-center text-muted hover:text-foreground hover:bg-surface-subtle transition-colors active:scale-[0.95]",
+                            aria_label: "Refresh emails",
+                            onclick: move |_| refresh_nonce += 1,
+                            Icon { icon: LdRefreshCw, width: 18, height: 18 }
+                        }
+                    }
+
+                    SearchBar {
+                        value: EMAIL_LIST_QUERY(),
+                        on_change: move |v: String| {
+                            if !v.trim().is_empty() && EMAIL_LIST_FILTER() != "all" {
+                                *EMAIL_LIST_FILTER.write() = "all".to_string();
+                            }
+                            *EMAIL_LIST_QUERY.write() = v;
+                        },
+                    }
                 }
-                span { class: "text-lg font-semibold text-foreground flex-1",
-                    "Voyage ✈️"
+            }
+
+            div { class: "w-full max-w-lg mx-auto flex-1 pt-3 pb-6",
+                DiscoveryBanner {
+                    count: discovery_count(),
+                    reviewing: review_untagged_only(),
+                    on_toggle_review: move |_| {
+                        review_untagged_only.set(!review_untagged_only());
+                    },
                 }
-            }
 
-            SearchBar {
-                value: EMAIL_LIST_QUERY(),
-                on_change: move |v: String| {
-                    // When the user types, reset filter to All so the manual
-                    // query drives search without category restriction.
-                    if EMAIL_LIST_FILTER() != "all" {
-                        *EMAIL_LIST_FILTER.write() = "all".to_string();
-                    }
-                    *EMAIL_LIST_QUERY.write() = v;
-                },
-            }
+                FilterChips {
+                    active: EMAIL_LIST_FILTER(),
+                    filters: chip_filters(),
+                    on_change: move |v: String| {
+                        *EMAIL_LIST_FILTER.write() = v;
+                    },
+                }
 
-            DiscoveryBanner { count: discovery_count() }
-
-            FilterChips {
-                active: EMAIL_LIST_FILTER(),
-                filters: chip_filters(),
-                on_change: move |v: String| {
-                    *EMAIL_LIST_FILTER.write() = v.clone();
-                    if v != "all" {
-                        if let Some(q) = query_from_classifier(&v) {
-                            *EMAIL_LIST_QUERY.write() = q;
+                div { class: "pt-1",
+                    if is_loading() {
+                        for i in 0..4 {
+                            div {
+                                key: "email-skeleton-{i}",
+                                class: "mx-4 mb-2.5 voyage-card rounded-2xl p-4 flex items-start gap-3 animate-pulse",
+                                div { class: "w-10 h-10 rounded-full bg-surface-subtle shrink-0" }
+                                div { class: "flex-1 space-y-2",
+                                    div { class: "h-4 w-3/4 rounded bg-surface-subtle" }
+                                    div { class: "h-3 w-1/2 rounded bg-surface-subtle" }
+                                    div { class: "flex gap-2 pt-1",
+                                        div { class: "h-5 w-16 rounded-full bg-surface-subtle" }
+                                        div { class: "h-5 w-20 rounded-full bg-surface-subtle" }
+                                    }
+                                }
+                            }
                         }
-                    }
-                },
-            }
-
-            div { class: "flex-1 overflow-y-auto py-2 pb-4",
-                if is_loading() {
-                    for i in 0..4 {
-                        div {
-                            key: "skeleton-{i}",
-                            class: "mx-4 mb-2 rounded-xl border border-border bg-card px-4 py-4 animate-pulse",
-                            div { class: "h-4 w-2/3 bg-border rounded mb-2" }
-                            div { class: "h-3 w-1/2 bg-border rounded" }
+                    } else if let Some(err) = search_error() {
+                        div { class: "px-4 mt-2",
+                            ErrorBanner {
+                                message: err,
+                                on_retry: move |_| refresh_nonce += 1,
+                            }
                         }
-                    }
-                } else if let Some(err) = search_error() {
-                    div { class: "mx-4 mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700",
-                        "{err}"
-                    }
-                } else {
-                    for email in filtered().iter() {
-                        EmailListItem {
-                            key: "{email.id}",
-                            email: email.clone(),
-                            on_click: move |id: String| {
-                                *SELECTED_EMAIL.write() = Some(id);
-                                navigator.push(Route::EmailDetail {});
-                            },
+                    } else if filtered().is_empty() {
+                        div { class: "px-4 mt-3",
+                            EmptyState {
+                                title: if has_active_filters {
+                                    "No matching emails".to_string()
+                                } else {
+                                    "No travel emails yet".to_string()
+                                },
+                                description: if has_active_filters {
+                                    "Try clearing your search or category filter to view all recent travel confirmations.".to_string()
+                                } else {
+                                    "Once your mailbox syncs, flights, hotels, and bookings will appear here automatically.".to_string()
+                                },
+                                icon: rsx! { Icon { icon: LdInbox, width: 22, height: 22 } },
+                                action_label: if has_active_filters {
+                                    Some("Clear filters".to_string())
+                                } else {
+                                    Some("Refresh".to_string())
+                                },
+                                on_action: move |_| {
+                                    if has_active_filters {
+                                        *EMAIL_LIST_QUERY.write() = String::new();
+                                        *EMAIL_LIST_FILTER.write() = "all".to_string();
+                                        review_untagged_only.set(false);
+                                    } else {
+                                        refresh_nonce += 1;
+                                    }
+                                },
+                            }
                         }
-                    }
-
-                    if filtered().is_empty() {
-                        div { class: "flex flex-col items-center justify-center py-12 text-muted",
-                            span { class: "text-4xl mb-2", "📭" }
-                            span { class: "text-sm", "No emails match your search" }
+                    } else {
+                        for (idx, email) in filtered().iter().enumerate() {
+                            EmailListItem {
+                                key: "{idx}-{email.id}",
+                                email: email.clone(),
+                                on_click: move |id: String| {
+                                    *SELECTED_EMAIL.write() = Some(id);
+                                    navigator.push(Route::EmailDetail {});
+                                },
+                            }
                         }
                     }
                 }

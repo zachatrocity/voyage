@@ -1,15 +1,15 @@
 use dioxus::prelude::*;
-use dioxus_free_icons::icons::ld_icons::{LdArrowLeft, LdShare2};
+use dioxus_free_icons::icons::ld_icons::{LdArrowLeft, LdLuggage, LdShare2, LdTag};
 use dioxus_free_icons::Icon;
 
 use crate::api::{self, ApiError};
-use crate::components::bottom_sheet::BottomSheet;
+use crate::components::brand::ErrorBanner;
+use crate::components::dialogs::{CreateTripModal, NewTripSubmission, TagTripSheet};
 use crate::components::email_detail_card::EmailDetailCard;
-use crate::components::trip_chip::TripChip;
 use crate::notification::{notify_error, notify_success};
-use crate::trip_creation::prompt_trip_creation;
 use crate::types::{Email, Trip};
-use crate::SELECTED_EMAIL;
+use crate::utils::{friendly_api_error, share_or_copy};
+use crate::{Route, SELECTED_EMAIL, TRIPS};
 
 fn to_ui_email(e: &api::EmailResult) -> Email {
     Email {
@@ -27,8 +27,13 @@ fn to_ui_email(e: &api::EmailResult) -> Email {
 
 #[component]
 pub fn EmailDetail() -> Element {
+    let navigator = use_navigator();
     let selected_id = use_memo(move || SELECTED_EMAIL.read().clone());
     let mut selected_trip_id = use_signal(|| Option::<String>::None);
+    let mut sheet_open = use_signal(|| false);
+    let mut show_create_trip = use_signal(|| false);
+    let mut saving_tag = use_signal(|| false);
+    let mut creating_trip = use_signal(|| false);
     let mut refresh_nonce = use_signal(|| 0u64);
     let mut trips_refresh_nonce = use_signal(|| 0u64);
 
@@ -62,91 +67,171 @@ pub fn EmailDetail() -> Element {
         }
     });
 
+    // Pre-select the email's current trip once loaded
+    use_effect(move || {
+        if let Some(Ok(email)) = &*email_resource.read() {
+            if let Some(ref tid) = email.trip_id {
+                if selected_trip_id.peek().is_none() {
+                    selected_trip_id.set(Some(tid.clone()));
+                }
+            }
+        }
+    });
+
+    let trips = use_memo(move || match &*trips_resource.read_unchecked() {
+        Some(Ok(resp)) => resp
+            .trips
+            .iter()
+            .map(|t| Trip {
+                id: t.id.clone(),
+                name: t.name.clone(),
+                date_range: t.date_range.clone(),
+                email_count: t.email_count,
+                confirmed_count: t.confirmed_count,
+            })
+            .collect::<Vec<_>>(),
+        _ => TRIPS.read().clone(),
+    });
+
+    let current_email = use_memo(move || match &*email_resource.read_unchecked() {
+        Some(Ok(email)) => Some(email.clone()),
+        _ => None,
+    });
+
+    let tagged_trip_name = use_memo(move || {
+        let tid = current_email().and_then(|e| e.trip_id)?;
+        trips().into_iter().find(|t| t.id == tid).map(|t| t.name)
+    });
+
+    let on_share = move |_| {
+        let email_opt = current_email();
+        spawn(async move {
+            let Some(email) = email_opt else {
+                return;
+            };
+            let body = format!("{} — {}\n{}", email.sender, email.date, email.body_preview);
+            match share_or_copy(&email.subject, &body, None).await.as_str() {
+                "shared" | "cancelled" => {}
+                "copied" => notify_success("Email summary copied"),
+                _ => notify_error("Unable to share on this device"),
+            }
+        });
+    };
+
     let on_confirm = move |_| {
         let trip_id = selected_trip_id();
         let email_id = selected_id();
 
-        spawn(async move {
-            let Some(trip_id) = trip_id else {
-                notify_error("Choose a trip first");
-                return;
-            };
-            let Some(email_id) = email_id else {
-                notify_error("No email selected");
-                return;
-            };
+        let Some(trip_id) = trip_id else {
+            notify_error("Choose a trip first");
+            return;
+        };
+        let Some(email_id) = email_id else {
+            notify_error("No email selected");
+            return;
+        };
 
+        saving_tag.set(true);
+        spawn(async move {
             let tag = format!("trip:{trip_id}");
             match api::tag_email(&email_id, &tag).await {
                 Ok(_) => {
-                    notify_success("Tagged email successfully");
+                    notify_success("Tagged email to trip");
+                    sheet_open.set(false);
                     refresh_nonce += 1;
+                    trips_refresh_nonce += 1;
                 }
-                Err(err) => notify_error(format!("Tagging failed: {err}")),
+                Err(err) => notify_error(friendly_api_error(&err)),
             }
+            saving_tag.set(false);
         });
     };
 
-    let on_new_trip = move |_| {
-        let fallback_name = match &*trips_resource.read_unchecked() {
-            Some(Ok(resp)) => format!("New Trip {}", resp.trips.len() + 1),
-            _ => "New Trip".to_string(),
-        };
-
+    let on_create_trip_submit = move |input: NewTripSubmission| {
+        creating_trip.set(true);
         spawn(async move {
-            let Some(input) = prompt_trip_creation(&fallback_name).await else {
-                return;
-            };
-
             match api::create_trip(&input.name, &input.date_range).await {
                 Ok(created) => {
                     selected_trip_id.set(Some(created.id));
                     trips_refresh_nonce += 1;
-                    notify_success("Trip created");
+                    show_create_trip.set(false);
+                    notify_success(format!("Created \"{}\"", created.name));
                 }
-                Err(err) => notify_error(format!("Failed to create trip: {err}")),
+                Err(err) => notify_error(friendly_api_error(&err)),
             }
+            creating_trip.set(false);
         });
     };
 
-    let navigator = use_navigator();
+    let default_trip_name = format!("Trip {}", trips().len() + 1);
 
     rsx! {
-        div { class: "flex flex-col h-screen bg-background",
-            div { class: "bg-card border-b border-border px-4 py-3 flex items-center gap-3",
-                button {
-                    class: "text-foreground",
-                    onclick: move |_| { navigator.go_back(); },
-                    Icon { icon: LdArrowLeft, width: 20, height: 20 }
-                }
-                span { class: "flex-1 text-sm font-medium text-foreground truncate",
-                    match &*email_resource.read_unchecked() {
-                        Some(Ok(email)) => email.subject.clone(),
-                        _ => "Email detail".to_string(),
+        div { class: "flex flex-col min-h-dvh bg-background",
+            // Sticky top bar with safe-area top padding & 44px accessible controls
+            header { class: "sticky top-0 z-30 bg-card/95 backdrop-blur-md border-b border-border pt-safe shadow-xs",
+                div { class: "max-w-lg mx-auto px-2 py-2 flex items-center gap-1",
+                    button {
+                        r#type: "button",
+                        class: "w-11 h-11 rounded-full flex items-center justify-center text-foreground hover:bg-surface-subtle transition-colors active:scale-[0.95] shrink-0",
+                        aria_label: "Go back",
+                        onclick: move |_| {
+                            if navigator.can_go_back() {
+                                navigator.go_back();
+                            } else {
+                                navigator.push(Route::EmailList {});
+                            }
+                        },
+                        Icon { icon: LdArrowLeft, width: 20, height: 20 }
+                    }
+                    span { class: "flex-1 text-sm font-semibold text-foreground truncate px-1",
+                        match current_email() {
+                            Some(email) => email.subject,
+                            None => "Email Detail".to_string(),
+                        }
+                    }
+                    button {
+                        r#type: "button",
+                        class: "w-11 h-11 rounded-full flex items-center justify-center text-muted hover:text-foreground hover:bg-surface-subtle transition-colors active:scale-[0.95] shrink-0",
+                        aria_label: "Share email",
+                        onclick: on_share,
+                        Icon { icon: LdShare2, width: 19, height: 19 }
                     }
                 }
-                Icon { icon: LdShare2, width: 20, height: 20, class: "text-muted" }
             }
 
-            div { class: "flex-1 overflow-y-auto pb-56",
+            // Natural full-page scroll body (no nested max-h scroll trap!)
+            main { class: "flex-1 w-full max-w-lg mx-auto pb-28",
                 match &*email_resource.read_unchecked() {
                     None => rsx! {
-                        div { class: "mx-4 mt-4 rounded-xl border border-border bg-card p-4 animate-pulse",
-                            div { class: "h-4 w-2/3 bg-border rounded mb-3" }
-                            div { class: "h-3 w-1/2 bg-border rounded mb-2" }
-                            div { class: "h-3 w-full bg-border rounded" }
+                        div { class: "mx-4 mt-4 voyage-card rounded-2xl p-5 animate-pulse space-y-3",
+                            div { class: "flex items-center gap-3",
+                                div { class: "w-11 h-11 rounded-full bg-surface-subtle shrink-0" }
+                                div { class: "flex-1 space-y-2",
+                                    div { class: "h-4 w-1/2 rounded bg-surface-subtle" }
+                                    div { class: "h-3 w-2/3 rounded bg-surface-subtle" }
+                                }
+                            }
+                            div { class: "h-6 w-5/6 rounded bg-surface-subtle mt-2" }
+                            div { class: "h-4 w-full rounded bg-surface-subtle" }
+                            div { class: "h-4 w-11/12 rounded bg-surface-subtle" }
+                            div { class: "h-4 w-3/4 rounded bg-surface-subtle" }
                         }
                     },
                     Some(Err(err)) => rsx! {
-                        div { class: "mx-4 mt-4 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700",
-                            "{err}"
+                        div { class: "mx-4 mt-4",
+                            ErrorBanner {
+                                message: friendly_api_error(err),
+                                on_retry: move |_| refresh_nonce += 1,
+                            }
                         }
                     },
                     Some(Ok(email)) => rsx! {
                         EmailDetailCard {
                             email: email.clone(),
                             full_body: match &*email_content_resource.read_unchecked() {
-                                Some(Ok(content)) if !content.body.trim().is_empty() => Some(content.body.clone()),
+                                Some(Ok(content)) if !content.body.trim().is_empty() => {
+                                    Some(content.body.clone())
+                                }
                                 _ => None,
                             },
                             full_html: match &*email_content_resource.read_unchecked() {
@@ -159,44 +244,71 @@ pub fn EmailDetail() -> Element {
                 }
             }
 
-            BottomSheet {
-                h3 { class: "text-base font-bold text-foreground mb-1", "Add to Trip" }
-                p { class: "text-sm text-muted mb-4", "Choose a trip label for this email" }
-
-                div { class: "flex flex-wrap gap-2 mb-4",
-                    match &*trips_resource.read_unchecked() {
-                        None => rsx! { span { class: "text-xs text-muted", "Loading trips..." } },
-                        Some(Err(err)) => rsx! { span { class: "text-xs text-red-600", "{err}" } },
-                        Some(Ok(resp)) => rsx! {
-                            for trip in resp.trips.iter() {
-                                TripChip {
-                                    key: "{trip.id}",
-                                    trip: Trip {
-                                        id: trip.id.clone(),
-                                        name: trip.name.clone(),
-                                        date_range: trip.date_range.clone(),
-                                        email_count: trip.email_count,
-                                        confirmed_count: trip.confirmed_count,
-                                    },
-                                    selected: selected_trip_id() == Some(trip.id.clone()),
-                                    on_click: move |id: String| selected_trip_id.set(Some(id)),
-                                }
+            // Sleek collapsible sticky action bar (keeps boarding passes unobstructed while reading!)
+            div { class: "fixed inset-x-0 bottom-0 z-40 bg-card/95 backdrop-blur-md border-t border-border pb-safe voyage-sheet",
+                div { class: "max-w-lg mx-auto px-4 py-3 flex items-center justify-between gap-3",
+                    div { class: "flex items-center gap-2.5 min-w-0",
+                        div { class: "w-9 h-9 rounded-full bg-primary/14 text-primary flex items-center justify-center shrink-0",
+                            if tagged_trip_name().is_some() {
+                                Icon { icon: LdLuggage, width: 17, height: 17 }
+                            } else {
+                                Icon { icon: LdTag, width: 17, height: 17 }
                             }
-                        },
+                        }
+                        div { class: "min-w-0",
+                            if let Some(name) = tagged_trip_name() {
+                                p { class: "text-[11px] text-muted leading-none mb-0.5", "Tagged to trip" }
+                                p { class: "text-sm font-semibold text-foreground truncate", "{name}" }
+                            } else {
+                                p { class: "text-sm font-semibold text-foreground", "Add to Trip" }
+                                p { class: "text-xs text-muted truncate", "Assign a trip timeline label" }
+                            }
+                        }
                     }
 
                     button {
-                        class: "border border-dashed border-cta text-cta rounded-full px-3 py-1.5 text-sm",
-                        onclick: on_new_trip,
-                        "+ New Trip"
+                        r#type: "button",
+                        class: "min-h-11 px-5 py-2.5 rounded-full bg-cta hover:bg-cta-hover text-cta-foreground text-sm font-semibold shrink-0 shadow-xs transition-all active:scale-[0.97]",
+                        onclick: move |_| {
+                            if let Some(email) = current_email() {
+                                if selected_trip_id().is_none() {
+                                    selected_trip_id.set(
+                                        email.trip_id.or_else(|| trips().first().map(|t| t.id.clone())),
+                                    );
+                                }
+                            }
+                            sheet_open.set(true);
+                        },
+                        if tagged_trip_name().is_some() {
+                            "Change Trip"
+                        } else {
+                            "Add to Trip"
+                        }
                     }
                 }
+            }
 
-                button {
-                    class: "w-full bg-cta text-white rounded-xl py-3 font-semibold text-sm",
-                    onclick: on_confirm,
-                    "Confirm Tag"
-                }
+            // Expandable Trip Picker Sheet
+            TagTripSheet {
+                open: sheet_open(),
+                email_subject: current_email().map(|e| e.subject).unwrap_or_default(),
+                trips: trips(),
+                loading_trips: trips_resource.read_unchecked().is_none(),
+                selected_trip_id: selected_trip_id(),
+                saving: saving_tag(),
+                on_select: move |id: String| selected_trip_id.set(Some(id)),
+                on_new_trip: move |_| show_create_trip.set(true),
+                on_confirm: on_confirm,
+                on_close: move |_| sheet_open.set(false),
+            }
+
+            // Native Dioxus Create Trip modal
+            CreateTripModal {
+                open: show_create_trip(),
+                default_name: default_trip_name,
+                submitting: creating_trip(),
+                on_close: move |_| show_create_trip.set(false),
+                on_submit: on_create_trip_submit,
             }
         }
     }

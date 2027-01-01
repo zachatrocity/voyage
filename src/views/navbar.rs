@@ -1,5 +1,5 @@
 use crate::components::bottom_nav::BottomNavBar;
-use crate::config::APP_CONFIG;
+use crate::config::{APP_CONFIG, CONFIG_LOADED};
 use crate::Route;
 use dioxus::prelude::*;
 
@@ -8,12 +8,16 @@ pub fn Navbar() -> Element {
     let route: Route = use_route();
     let nav = navigator();
 
-    // Redirect to settings if no server configured (skip if already there)
-    if APP_CONFIG.read().server_url.is_empty() {
-        if route != (Route::Settings {}) {
+    // Redirect to Settings only after localStorage config finishes loading (avoids startup flash).
+    let route_for_effect = route.clone();
+    use_effect(move || {
+        if CONFIG_LOADED()
+            && APP_CONFIG.read().server_url.trim().is_empty()
+            && route_for_effect != (Route::Settings {})
+        {
             nav.replace(Route::Settings {});
         }
-    }
+    });
 
     let active_tab = match route {
         Route::Home {} => "home",
@@ -25,8 +29,8 @@ pub fn Navbar() -> Element {
     };
 
     rsx! {
-        div { class: "flex flex-col min-h-screen",
-            div { class: "flex-1 pb-16",
+        div { class: "flex flex-col min-h-dvh bg-background",
+            main { class: "flex-1 pb-20",
                 Outlet::<Route> {}
             }
             BottomNavBar { active_tab: active_tab.to_string() }

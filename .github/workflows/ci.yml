@@ -105,7 +105,9 @@ jobs:
           echo "EXPECTED_CERT_SHA256=${CERT_SHA256}" >> "$GITHUB_ENV"
 
       - name: Build debug APK (arm64)
-        run: dx build --platform android --target aarch64-linux-android
+        run: |
+          dx build --platform android --target aarch64-linux-android
+          bash android/apply-branding.sh
 
       - name: Stage, verify signature, and checksum APK
         shell: bash
@@ -121,6 +123,12 @@ jobs:
           mkdir -p artifacts
           OUT_APK="artifacts/voyage-arm64-debug.apk"
           cp "${APK_PATH}" "${OUT_APK}"
+
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)
+          if [[ -n "${AAPT2}" ]]; then
+            echo "APK badging metadata:"
+            "${AAPT2}" dump badging "${OUT_APK}" | grep -E '^(package:|application-label:|application-icon)' || true
+          fi
 
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "${OUT_APK}")
