@@ -14,13 +14,7 @@ use crate::utils::friendly_api_error;
 use crate::{Route, SELECTED_EMAIL, SELECTED_TRIP, TRIPS};
 
 fn map_api_trip(t: &api::TripResponse) -> Trip {
-    Trip {
-        id: t.id.clone(),
-        name: t.name.clone(),
-        date_range: t.date_range.clone(),
-        email_count: t.email_count,
-        confirmed_count: t.confirmed_count,
-    }
+    Trip::from(t)
 }
 
 fn map_api_email(e: &api::EmailResult) -> Email {

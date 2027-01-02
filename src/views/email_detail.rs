@@ -81,33 +81,13 @@ pub fn EmailDetail() -> Element {
     // Keep global TRIPS cache fresh when trips are loaded or created from EmailDetail
     use_effect(move || {
         if let Some(Ok(resp)) = &*trips_resource.read() {
-            let mapped: Vec<Trip> = resp
-                .trips
-                .iter()
-                .map(|t| Trip {
-                    id: t.id.clone(),
-                    name: t.name.clone(),
-                    date_range: t.date_range.clone(),
-                    email_count: t.email_count,
-                    confirmed_count: t.confirmed_count,
-                })
-                .collect();
+            let mapped: Vec<Trip> = resp.trips.iter().map(Trip::from).collect();
             *TRIPS.write() = mapped;
         }
     });
 
     let trips = use_memo(move || match &*trips_resource.read_unchecked() {
-        Some(Ok(resp)) => resp
-            .trips
-            .iter()
-            .map(|t| Trip {
-                id: t.id.clone(),
-                name: t.name.clone(),
-                date_range: t.date_range.clone(),
-                email_count: t.email_count,
-                confirmed_count: t.confirmed_count,
-            })
-            .collect::<Vec<_>>(),
+        Some(Ok(resp)) => resp.trips.iter().map(Trip::from).collect::<Vec<_>>(),
         _ => TRIPS.read().clone(),
     });
 

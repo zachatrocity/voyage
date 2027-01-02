@@ -88,6 +88,14 @@
   font-size: 0.9375rem;
   line-height: 1.65;
   overflow-wrap: anywhere;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.voyage-email-html-frame {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .voyage-email-html img {
   max-width: 100% !important;
@@ -96,8 +104,21 @@
 }
 .voyage-email-html table {
   max-width: 100% !important;
+  width: auto !important;
   display: block;
   overflow-x: auto;
+}
+.voyage-email-html div,
+.voyage-email-html section,
+.voyage-email-html center {
+  max-width: 100% !important;
+}
+.voyage-email-html pre,
+.voyage-email-html code {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .voyage-email-html a {
   color: var(--primary);

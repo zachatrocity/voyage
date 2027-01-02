@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 
 use crate::components::trip_art::TripThumbnailArt;
 use crate::types::Trip;
+use crate::utils::format_summary_date_range;
 
 #[component]
 pub fn TripCard(
@@ -23,12 +24,36 @@ pub fn TripCard(
     } else {
         "emails"
     };
+    let traveler_word = if trip.traveler_count == 1 {
+        "traveler"
+    } else {
+        "travelers"
+    };
 
     let container_width = if carousel {
         "w-[82%] min-w-[272px] max-w-[320px] shrink-0 snap-start"
     } else {
         "w-full"
     };
+
+    let title_clearance = if carousel { "" } else { "pr-8" };
+
+    let display_dates = {
+        let trimmed = trip.date_range.trim();
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("Dates TBD") {
+            trimmed.to_string()
+        } else {
+            format_summary_date_range(trip.start_date.as_deref(), trip.end_date.as_deref())
+                .unwrap_or_else(|| "Dates TBD".to_string())
+        }
+    };
+
+    let route = trip
+        .route
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let has_rich = route.is_some() || trip.traveler_count > 0;
 
     rsx! {
         button {
@@ -39,27 +64,45 @@ pub fn TripCard(
             // Top row: destination SVG artwork + title/dates
             div { class: "flex items-start gap-3.5 w-full",
                 TripThumbnailArt { trip_name: trip.name.clone() }
-                div { class: "flex-1 min-w-0 pt-0.5",
+                div { class: "flex-1 min-w-0 pt-0.5 {title_clearance}",
                     h3 { class: "text-[15px] font-bold text-foreground leading-snug line-clamp-2",
                         "{trip.name}"
                     }
                     p { class: "text-xs text-muted mt-1 tabular-nums truncate",
-                        if trip.date_range.trim().is_empty() {
-                            "Dates TBD"
-                        } else {
-                            "{trip.date_range}"
-                        }
+                        "{display_dates}"
                     }
                 }
             }
 
-            // Stat pills (high-contrast filled nautical teal matching comps)
+            // Stat pills: show route + travelers + subtle confirmed count when available
             div { class: "flex flex-wrap items-center gap-2",
-                span { class: "inline-flex items-center rounded-full bg-primary-surface text-primary-surface-foreground text-[11px] font-semibold px-2.5 py-1 tabular-nums",
-                    "{trip.email_count} {email_word}"
-                }
-                span { class: "inline-flex items-center rounded-full bg-primary/14 text-primary text-[11px] font-semibold px-2.5 py-1 tabular-nums",
-                    "{trip.confirmed_count} confirmed"
+                if has_rich {
+                    if let Some(r) = route {
+                        span { class: "inline-flex items-center rounded-full bg-primary-surface text-primary-surface-foreground text-[11px] font-semibold px-2.5 py-1 tabular-nums",
+                            "{r}"
+                        }
+                    }
+                    if trip.traveler_count > 0 {
+                        span { class: "inline-flex items-center rounded-full bg-primary/14 text-primary text-[11px] font-semibold px-2.5 py-1 tabular-nums",
+                            "{trip.traveler_count} {traveler_word}"
+                        }
+                    }
+                    if trip.confirmed_count > 0 || trip.email_count == 0 {
+                        span { class: "inline-flex items-center rounded-full bg-surface-subtle text-muted text-[11px] font-medium px-2.5 py-1 tabular-nums",
+                            "{trip.confirmed_count} confirmed"
+                        }
+                    } else {
+                        span { class: "inline-flex items-center rounded-full bg-surface-subtle text-muted text-[11px] font-medium px-2.5 py-1 tabular-nums",
+                            "{trip.email_count} {email_word}"
+                        }
+                    }
+                } else {
+                    span { class: "inline-flex items-center rounded-full bg-primary-surface text-primary-surface-foreground text-[11px] font-semibold px-2.5 py-1 tabular-nums",
+                        "{trip.email_count} {email_word}"
+                    }
+                    span { class: "inline-flex items-center rounded-full bg-primary/14 text-primary text-[11px] font-semibold px-2.5 py-1 tabular-nums",
+                        "{trip.confirmed_count} confirmed"
+                    }
                 }
             }
 

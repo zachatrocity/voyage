@@ -18,5 +18,6 @@ pub mod toast;
 pub mod trip_art;
 pub mod trip_card;
 pub mod trip_chip;
+pub mod trip_summary_card;
 
 pub use toast::Toast;

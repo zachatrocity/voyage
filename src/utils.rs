@@ -89,7 +89,10 @@ pub fn format_email_date_lines(raw: &str) -> (String, Option<String>) {
         return (trimmed.to_string(), None);
     };
 
-    let formatted_date = format!("{month_name} {}, {year}", if day.is_empty() { "0" } else { day });
+    let formatted_date = format!(
+        "{month_name} {}, {year}",
+        if day.is_empty() { "0" } else { day }
+    );
 
     let Some(tp) = time_part else {
         return (formatted_date, None);
@@ -119,7 +122,10 @@ pub fn format_email_date_lines(raw: &str) -> (String, Option<String>) {
         _ => (hour24 - 12, "PM"),
     };
 
-    (formatted_date, Some(format!("{hour12}:{minute:02} {meridiem}")))
+    (
+        formatted_date,
+        Some(format!("{hour12}:{minute:02} {meridiem}")),
+    )
 }
 
 fn month_short(month: &str) -> Option<&'static str> {
@@ -136,6 +142,24 @@ fn month_short(month: &str) -> Option<&'static str> {
         "10" => Some("Oct"),
         "11" => Some("Nov"),
         "12" => Some("Dec"),
+        _ => None,
+    }
+}
+
+fn month_short_num(month: u32) -> Option<&'static str> {
+    match month {
+        1 => Some("Jan"),
+        2 => Some("Feb"),
+        3 => Some("Mar"),
+        4 => Some("Apr"),
+        5 => Some("May"),
+        6 => Some("Jun"),
+        7 => Some("Jul"),
+        8 => Some("Aug"),
+        9 => Some("Sep"),
+        10 => Some("Oct"),
+        11 => Some("Nov"),
+        12 => Some("Dec"),
         _ => None,
     }
 }
@@ -158,9 +182,235 @@ fn month_long(month: &str) -> Option<&'static str> {
     }
 }
 
+fn is_leap_year(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Parses an ISO date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM...`) into `(year, month, day)`.
+pub fn parse_ymd(raw: &str) -> Option<(i32, u32, u32)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let date_part = trimmed.split('T').next().unwrap_or(trimmed).trim();
+    let mut parts = date_part.split('-');
+    let year: i32 = parts.next()?.parse().ok()?;
+    let month: u32 = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if !(1900..=2100).contains(&year) || !(1..=12).contains(&month) {
+        return None;
+    }
+    let max_day = days_in_month(year, month);
+    if day == 0 || day > max_day {
+        return None;
+    }
+    Some((year, month, day))
+}
+
+/// Computes the 3-letter weekday abbreviation (`"Sun"`..`"Sat"`) using Sakamoto's algorithm.
+pub fn weekday_short(year: i32, month: u32, day: u32) -> &'static str {
+    const OFFSETS: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if month < 3 { year - 1 } else { year };
+    let idx = (month.saturating_sub(1) as usize).min(11);
+    let dow = (y + y / 4 - y / 100 + y / 400 + OFFSETS[idx] + day as i32).rem_euclid(7);
+    match dow {
+        0 => "Sun",
+        1 => "Mon",
+        2 => "Tue",
+        3 => "Wed",
+        4 => "Thu",
+        5 => "Fri",
+        _ => "Sat",
+    }
+}
+
+/// Formats `YYYY-MM-DD` into a compact weekday date like `"Wed, Mar 17"`.
+pub fn format_weekday_date(raw: &str) -> String {
+    if let Some((y, m, d)) = parse_ymd(raw) {
+        if let Some(mon) = month_short_num(m) {
+            let dow = weekday_short(y, m, d);
+            return format!("{dow}, {mon} {d}");
+        }
+    }
+    format_short_date(raw)
+}
+
+/// Formats an ISO start and optional end date into `"Wed, Mar 17 – Tue, Mar 23"` or `"Wed, Mar 17"`.
+pub fn format_weekday_date_range(start: &str, end: Option<&str>) -> String {
+    let start_fmt = format_weekday_date(start);
+    if let Some(end_raw) = end.map(str::trim).filter(|s| !s.is_empty()) {
+        if end_raw != start.trim() {
+            let end_fmt = format_weekday_date(end_raw);
+            if !end_fmt.is_empty() && end_fmt != start_fmt {
+                return format!("{start_fmt} – {end_fmt}");
+            }
+        }
+    }
+    start_fmt
+}
+
+/// Formats optional ISO start/end dates for hero headers and trip cards:
+/// `"Mar 17 – Mar 23, 2027"`, `"Dec 29, 2026 – Jan 3, 2027"`, or `"Mar 17, 2027"`.
+pub fn format_summary_date_range(start: Option<&str>, end: Option<&str>) -> Option<String> {
+    let s = start.and_then(parse_ymd);
+    let e = end.and_then(parse_ymd);
+    match (s, e) {
+        (Some((sy, sm, sd)), Some((ey, em, ed))) => {
+            let sm_str = month_short_num(sm)?;
+            let em_str = month_short_num(em)?;
+            if (sy, sm, sd) == (ey, em, ed) {
+                Some(format!("{sm_str} {sd}, {sy}"))
+            } else if sy == ey {
+                Some(format!("{sm_str} {sd} – {em_str} {ed}, {sy}"))
+            } else {
+                Some(format!("{sm_str} {sd}, {sy} – {em_str} {ed}, {ey}"))
+            }
+        }
+        (Some((sy, sm, sd)), None) => {
+            let sm_str = month_short_num(sm)?;
+            Some(format!("{sm_str} {sd}, {sy}"))
+        }
+        (None, Some((ey, em, ed))) => {
+            let em_str = month_short_num(em)?;
+            Some(format!("Until {em_str} {ed}, {ey}"))
+        }
+        (None, None) => None,
+    }
+}
+
+/// Formats optional ISO start/end dates into a compact span without redundant year:
+/// `"Mar 20 – Mar 23"` or `"Mar 20"`.
+pub fn format_compact_date_range(start: Option<&str>, end: Option<&str>) -> Option<String> {
+    let s = start.and_then(parse_ymd);
+    let e = end.and_then(parse_ymd);
+    match (s, e) {
+        (Some((sy, sm, sd)), Some((ey, em, ed))) => {
+            let sm_str = month_short_num(sm)?;
+            let em_str = month_short_num(em)?;
+            if (sy, sm, sd) == (ey, em, ed) {
+                Some(format!("{sm_str} {sd}"))
+            } else {
+                Some(format!("{sm_str} {sd} – {em_str} {ed}"))
+            }
+        }
+        (Some((_, sm, sd)), None) => {
+            let sm_str = month_short_num(sm)?;
+            Some(format!("{sm_str} {sd}"))
+        }
+        (None, Some((_, em, ed))) => {
+            let em_str = month_short_num(em)?;
+            Some(format!("Until {em_str} {ed}"))
+        }
+        (None, None) => None,
+    }
+}
+
+/// Compacts full traveler names to first names (e.g. `"Meredith Drew Russell"` -> `"Meredith"`),
+/// automatically disambiguating collisions with last or middle initials.
+pub fn compact_traveler_names(names: &[String]) -> Vec<String> {
+    use std::collections::HashMap;
+
+    let tokenized: Vec<Vec<&str>> = names
+        .iter()
+        .map(|n| n.split_whitespace().collect::<Vec<_>>())
+        .collect();
+
+    let mut first_counts: HashMap<String, usize> = HashMap::new();
+    for tokens in &tokenized {
+        if let Some(first) = tokens.first() {
+            *first_counts.entry(first.to_ascii_lowercase()).or_insert(0) += 1;
+        }
+    }
+
+    // For colliding first-name groups, check if `First L.` (last initial) is unique.
+    let mut last_initial_counts: HashMap<(String, String), usize> = HashMap::new();
+    let mut mid_initial_counts: HashMap<(String, String), usize> = HashMap::new();
+    for tokens in &tokenized {
+        if let Some(first) = tokens.first() {
+            let fkey = first.to_ascii_lowercase();
+            if first_counts.get(&fkey).copied().unwrap_or(0) > 1 {
+                if tokens.len() >= 2 {
+                    if let Some(li) = tokens.last().and_then(|t| t.chars().next()) {
+                        *last_initial_counts
+                            .entry((fkey.clone(), li.to_ascii_uppercase().to_string()))
+                            .or_insert(0) += 1;
+                    }
+                }
+                if tokens.len() >= 3 {
+                    if let Some(mi) = tokens[1].chars().next() {
+                        *mid_initial_counts
+                            .entry((fkey, mi.to_ascii_uppercase().to_string()))
+                            .or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    names
+        .iter()
+        .zip(tokenized.iter())
+        .map(|(raw, tokens)| {
+            let Some(first) = tokens.first() else {
+                return raw.trim().to_string();
+            };
+            let fkey = first.to_ascii_lowercase();
+            if first_counts.get(&fkey).copied().unwrap_or(0) <= 1 || tokens.len() == 1 {
+                return (*first).to_string();
+            }
+
+            if let Some(last_initial) = tokens.last().and_then(|t| t.chars().next()) {
+                let li = last_initial.to_ascii_uppercase().to_string();
+                if last_initial_counts
+                    .get(&(fkey.clone(), li.clone()))
+                    .copied()
+                    .unwrap_or(0)
+                    == 1
+                {
+                    return format!("{first} {li}.");
+                }
+            }
+
+            if tokens.len() >= 3 {
+                if let Some(mid_initial) = tokens[1].chars().next() {
+                    let mi = mid_initial.to_ascii_uppercase().to_string();
+                    if mid_initial_counts
+                        .get(&(fkey, mi.clone()))
+                        .copied()
+                        .unwrap_or(0)
+                        == 1
+                    {
+                        return format!("{first} {mi}.");
+                    }
+                }
+            }
+
+            raw.trim().to_string()
+        })
+        .collect()
+}
+
 /// Extracts a travel confirmation / PNR / booking code from subject + body text.
-/// Designed to surface airline PNRs (`XKRT72`) and hotel/cruise IDs (`WDW-88432`, `CCL-99201`)
-/// for one-tap copying at airport gates and check-in counters.
+/// Designed to surface airline PNRs (`XKRT72`, `(COU6MM)`) and hotel/cruise IDs
+/// (`WDW-88432`, `CCL-99201`, `(#20096046)`) for one-tap copying at airport gates and counters.
 pub fn extract_confirmation_code(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let anchors = [
@@ -192,13 +442,38 @@ pub fn extract_confirmation_code(text: &str) -> Option<String> {
             let after = &text[pos + anchor.len()..];
             for token in after.split_whitespace().take(4) {
                 let cleaned = token.trim_matches(|c: char| {
-                    matches!(c, ':' | '#' | '.' | ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\'')
+                    matches!(
+                        c,
+                        ':' | '#' | '.' | ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\''
+                    )
                 });
                 if is_plausible_code(cleaned) {
                     return Some(cleaned.to_ascii_uppercase());
                 }
             }
         }
+    }
+
+    // Fallback: parenthetical confirmation codes such as "(COU6MM)" or "(#20096046)"
+    let mut rest = text;
+    while let Some(open) = rest.find('(') {
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find(')') else {
+            break;
+        };
+        let inside = after_open[..close].trim();
+        let has_hash = inside.starts_with('#');
+        let cleaned = inside.trim_start_matches('#').trim();
+        let all_upper_or_digit = cleaned
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
+        if !cleaned.contains(char::is_whitespace)
+            && (has_hash || all_upper_or_digit)
+            && is_plausible_code(cleaned)
+        {
+            return Some(cleaned.to_ascii_uppercase());
+        }
+        rest = &after_open[close + 1..];
     }
 
     None
@@ -209,10 +484,7 @@ fn is_plausible_code(token: &str) -> bool {
     if !(5..=14).contains(&len) {
         return false;
     }
-    if !token
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-')
-    {
+    if !token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return false;
     }
     // Must contain at least one digit so ordinary English words like "confirmed" are rejected.
@@ -269,12 +541,13 @@ pub fn friendly_api_error(err: &ApiError) -> String {
         ApiError::Decode(_) => {
             "Received an unexpected response from the Voyage server.".to_string()
         }
-        ApiError::Server { status: 401 | 403, .. } => {
-            "Authentication failed. Verify your API key in Settings.".to_string()
-        }
-        ApiError::Server { status: 400, message } if message.contains("not configured") => {
-            message.clone()
-        }
+        ApiError::Server {
+            status: 401 | 403, ..
+        } => "Authentication failed. Verify your API key in Settings.".to_string(),
+        ApiError::Server {
+            status: 400,
+            message,
+        } if message.contains("not configured") => message.clone(),
         ApiError::Server { status, message } => {
             let trimmed = message.trim();
             if trimmed.is_empty() {
@@ -419,7 +692,15 @@ mod tests {
             Some("XKRT72".to_string())
         );
         assert_eq!(
-            extract_confirmation_code("Your flight is confirmed for tomorrow."),
+            extract_confirmation_code("You're going to San Diego! (COU6MM)"),
+            Some("COU6MM".to_string())
+        );
+        assert_eq!(
+            extract_confirmation_code("Disneyland Hotel Reservation (#20096046)"),
+            Some("20096046".to_string())
+        );
+        assert_eq!(
+            extract_confirmation_code("Your flight is confirmed for tomorrow (details inside)."),
             None
         );
     }
@@ -431,6 +712,61 @@ mod tests {
         let (d, t) = format_email_date_lines("2026-03-15T09:42:00Z");
         assert_eq!(d, "March 15, 2026");
         assert_eq!(t.as_deref(), Some("9:42 AM"));
+    }
+
+    #[test]
+    fn formats_weekday_and_summary_date_ranges() {
+        assert_eq!(format_weekday_date("2027-03-17"), "Wed, Mar 17");
+        assert_eq!(format_weekday_date("2027-03-23"), "Tue, Mar 23");
+        assert_eq!(format_weekday_date("2026-06-14"), "Sun, Jun 14");
+        assert_eq!(
+            format_weekday_date_range("2027-03-17", Some("2027-03-23")),
+            "Wed, Mar 17 – Tue, Mar 23"
+        );
+        assert_eq!(
+            format_weekday_date_range("2027-03-17", Some("2027-03-17")),
+            "Wed, Mar 17"
+        );
+        assert_eq!(
+            format_summary_date_range(Some("2027-03-17"), Some("2027-03-23")).as_deref(),
+            Some("Mar 17 – Mar 23, 2027")
+        );
+        assert_eq!(
+            format_summary_date_range(Some("2026-12-29"), Some("2027-01-03")).as_deref(),
+            Some("Dec 29, 2026 – Jan 3, 2027")
+        );
+        assert_eq!(
+            format_compact_date_range(Some("2027-03-20"), Some("2027-03-23")).as_deref(),
+            Some("Mar 20 – Mar 23")
+        );
+    }
+
+    #[test]
+    fn compacts_and_disambiguates_traveler_names() {
+        let unique = vec![
+            "Meredith Drew Russell".to_string(),
+            "Zachary Ryan Russell".to_string(),
+        ];
+        assert_eq!(compact_traveler_names(&unique), vec!["Meredith", "Zachary"]);
+
+        let different_last = vec![
+            "Alex Morgan Smith".to_string(),
+            "Alex Jordan Taylor".to_string(),
+            "Maya Lin".to_string(),
+        ];
+        assert_eq!(
+            compact_traveler_names(&different_last),
+            vec!["Alex S.", "Alex T.", "Maya"]
+        );
+
+        let same_family = vec![
+            "Alex James Russell".to_string(),
+            "Alex Marie Russell".to_string(),
+        ];
+        assert_eq!(
+            compact_traveler_names(&same_family),
+            vec!["Alex J.", "Alex M."]
+        );
     }
 
     #[test]
