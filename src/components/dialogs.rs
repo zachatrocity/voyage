@@ -101,11 +101,15 @@ pub fn CreateTripModal(
             aria_label: "Create a new trip",
             tabindex: "-1",
             onkeydown: move |evt| {
-                if evt.key() == Key::Escape {
+                if evt.key() == Key::Escape && !submitting {
                     on_close.call(());
                 }
             },
-            onclick: move |_| on_close.call(()),
+            onclick: move |_| {
+                if !submitting {
+                    on_close.call(());
+                }
+            },
 
             div {
                 class: "w-full max-w-md bg-card border-t sm:border border-border rounded-t-3xl sm:rounded-2xl voyage-sheet px-5 pt-3 pb-6 pb-safe animate-sheet-up",
@@ -301,11 +305,15 @@ pub fn TagTripSheet(
             aria_label: "Add email to trip",
             tabindex: "-1",
             onkeydown: move |evt| {
-                if evt.key() == Key::Escape {
+                if evt.key() == Key::Escape && !saving {
                     on_close.call(());
                 }
             },
-            onclick: move |_| on_close.call(()),
+            onclick: move |_| {
+                if !saving {
+                    on_close.call(());
+                }
+            },
 
             div {
                 class: "w-full max-w-lg bg-card border-t border-border rounded-t-3xl voyage-sheet px-5 pt-3 pb-6 pb-safe animate-sheet-up",

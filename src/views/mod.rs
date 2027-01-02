@@ -1,5 +1,8 @@
 //! The views module contains the components for all Layouts and Routes for our app.
 
+mod app_shell;
+pub use app_shell::AppShell;
+
 mod home;
 pub use home::Home;
 

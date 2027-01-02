@@ -8,17 +8,29 @@ use crate::types::ItineraryItem;
 pub fn TimelineItem(
     item: ItineraryItem,
     show_date: bool,
+    #[props(default = false)] is_first: bool,
     #[props(default = false)] is_last: bool,
     on_click: EventHandler<String>,
 ) -> Element {
     let email_id = item.email_id.clone();
+    let upper_spine_cls = if is_first {
+        "w-0.5 bg-transparent h-6 shrink-0"
+    } else {
+        "w-0.5 bg-primary/35 h-6 shrink-0"
+    };
+    let date_label_cls = if item.is_fallback_date {
+        "text-xs font-medium italic text-muted truncate"
+    } else {
+        "text-xs font-bold text-primary tracking-[0.01em] truncate"
+    };
+    let show_footer = item.confirmation_code.is_some() || item.badge_label.is_some();
 
     rsx! {
         div { class: "relative flex items-stretch gap-3",
             // Left: continuous vertical teal spine + solid category medallion + horizontal tick
             div { class: "relative w-11 flex flex-col items-center shrink-0",
-                // Upper spine connector
-                div { class: "w-0.5 bg-primary/35 h-6 shrink-0" }
+                // Upper spine connector (transparent on first item so no stray line pokes out top)
+                div { class: "{upper_spine_cls}" }
 
                 // Category icon node + subtle horizontal tick to card
                 div { class: "relative flex items-center justify-center z-10",
@@ -32,11 +44,18 @@ pub fn TimelineItem(
                 }
             }
 
-            // Right: compact date label above card + clickable itinerary card
+            // Right: extracted/fallback date header above card + clickable itinerary card
             div { class: "flex-1 min-w-0 pb-4",
-                if show_date {
-                    p { class: "text-xs font-semibold text-muted tracking-[0.01em] mb-1.5 pl-0.5 tabular-nums",
-                        "{item.date}"
+                if show_date && !item.date.is_empty() {
+                    div { class: "flex items-baseline justify-between gap-2 mb-1.5 pl-0.5 tabular-nums",
+                        p { class: "{date_label_cls}",
+                            "{item.date}"
+                        }
+                        if let Some(ref meta) = item.date_meta {
+                            span { class: "text-[11px] font-medium text-muted shrink-0",
+                                "{meta}"
+                            }
+                        }
                     }
                 } else {
                     div { class: "h-2" }
@@ -52,11 +71,13 @@ pub fn TimelineItem(
                             p { class: "text-[15px] font-semibold text-foreground leading-snug line-clamp-2",
                                 "{item.title}"
                             }
-                            p { class: "text-xs text-muted mt-1 truncate",
-                                "{item.detail}"
+                            if !item.detail.is_empty() {
+                                p { class: "text-xs text-muted mt-1 line-clamp-2 leading-relaxed",
+                                    "{item.detail}"
+                                }
                             }
                             if let Some(ref sub) = item.sub_detail {
-                                p { class: "text-xs text-muted/85 mt-0.5 truncate",
+                                p { class: "text-xs text-muted/85 mt-0.5 line-clamp-1",
                                     "{sub}"
                                 }
                             }
@@ -65,9 +86,16 @@ pub fn TimelineItem(
                         StatusBadge { status: item.status.clone(), compact: true }
                     }
 
-                    if let Some(ref code) = item.confirmation_code {
-                        div { class: "mt-2.5",
-                            ConfirmationChip { code: code.clone(), compact: true }
+                    if show_footer {
+                        div { class: "mt-2.5 flex flex-wrap items-center gap-1.5",
+                            if let Some(ref code) = item.confirmation_code {
+                                ConfirmationChip { code: code.clone(), compact: true }
+                            }
+                            if let Some(ref badge) = item.badge_label {
+                                span { class: "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium {item.category.pill_class()}",
+                                    "{badge}"
+                                }
+                            }
                         }
                     }
                 }

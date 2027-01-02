@@ -22,6 +22,7 @@ fn fallback_title_for_category(key: &str) -> String {
         "flight" => "Flights".to_string(),
         "hotel" => "Hotels".to_string(),
         "car_rental" => "Car Rental".to_string(),
+        "transport" => "Transport".to_string(),
         "cruise" => "Cruises".to_string(),
         "activity" => "Activities".to_string(),
         "other" => "Other".to_string(),
@@ -53,7 +54,14 @@ fn chip_filters() -> Vec<FilterChip> {
 
     let cfg = CLASSIFIERS();
     let Some(cfg) = cfg.as_ref() else {
-        for key in ["flight", "hotel", "car_rental", "cruise", "activity"] {
+        for key in [
+            "flight",
+            "hotel",
+            "car_rental",
+            "transport",
+            "cruise",
+            "activity",
+        ] {
             out.push(FilterChip {
                 key: key.to_string(),
                 label: fallback_title_for_category(key),
@@ -62,7 +70,15 @@ fn chip_filters() -> Vec<FilterChip> {
         return out;
     };
 
-    let preferred_order = ["flight", "hotel", "car_rental", "cruise", "activity", "other"];
+    let preferred_order = [
+        "flight",
+        "hotel",
+        "car_rental",
+        "transport",
+        "cruise",
+        "activity",
+        "other",
+    ];
     for key in preferred_order {
         if cfg.categories.contains_key(key) {
             out.push(FilterChip {
@@ -124,17 +140,7 @@ pub fn EmailList() -> Element {
         if TRIPS.peek().is_empty() {
             spawn(async move {
                 if let Ok(resp) = api::list_trips().await {
-                    let mapped: Vec<Trip> = resp
-                        .trips
-                        .into_iter()
-                        .map(|t| Trip {
-                            id: t.id,
-                            name: t.name,
-                            date_range: t.date_range,
-                            email_count: t.email_count,
-                            confirmed_count: t.confirmed_count,
-                        })
-                        .collect();
+                    let mapped: Vec<Trip> = resp.trips.iter().map(Trip::from).collect();
                     *TRIPS.write() = mapped;
                 }
             });

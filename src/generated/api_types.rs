@@ -15,14 +15,145 @@ pub struct ClassifierClassifiersConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TripEmailItem {
+pub struct ExtractorActivityDetails {
     pub date: Option<String>,
+    pub end_date: Option<String>,
+    pub name: Option<String>,
+    pub quantity: Option<i64>,
+    pub ticket_type: Option<String>,
+    pub time: Option<String>,
+    pub venue: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractorCarRentalDetails {
+    pub company: Option<String>,
+    pub pickup_date: Option<String>,
+    pub pickup_location: Option<String>,
+    pub pickup_time: Option<String>,
+    pub return_date: Option<String>,
+    pub return_time: Option<String>,
+    pub vehicle_class: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractorConfirmationEntry {
+    pub category: Option<String>,
+    pub code: Option<String>,
+    pub label: Option<String>,
+    pub message_id: Option<String>,
+    pub provider: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractorCruiseDetails {
+    pub cruise_line: Option<String>,
+    pub departure_date: Option<String>,
+    pub embarkation_port: Option<String>,
+    pub return_date: Option<String>,
+    pub ship_name: Option<String>,
+    pub stateroom: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractorFlightSegment {
+    pub airline: Option<String>,
+    pub arrival_airport: Option<String>,
+    pub arrival_city: Option<String>,
+    pub arrival_date: Option<String>,
+    pub arrival_time: Option<String>,
+    pub departure_airport: Option<String>,
+    pub departure_city: Option<String>,
+    pub departure_date: Option<String>,
+    pub departure_time: Option<String>,
+    pub duration: Option<String>,
+    pub flight_number: Option<String>,
+    pub seat: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractorHotelDetails {
+    pub address: Option<String>,
+    pub check_in_date: Option<String>,
+    pub check_in_time: Option<String>,
+    pub check_out_date: Option<String>,
+    pub check_out_time: Option<String>,
+    pub nights: Option<i64>,
+    pub property_name: Option<String>,
+    pub room_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractorTransportDetails {
+    pub date: Option<String>,
+    pub dropoff_location: Option<String>,
+    pub mode: Option<String>,
+    pub pickup_location: Option<String>,
+    pub provider: Option<String>,
+    pub time: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractorTravelDetails {
+    pub activity: Option<ExtractorActivityDetails>,
+    pub car_rental: Option<ExtractorCarRentalDetails>,
+    pub category_hint: Option<String>,
+    pub confirmation_code: Option<String>,
+    pub cruise: Option<ExtractorCruiseDetails>,
+    pub date_source: Option<String>,
+    pub event_date: Option<String>,
+    pub event_end_date: Option<String>,
+    pub event_time: Option<String>,
+    pub flights: Option<Vec<ExtractorFlightSegment>>,
+    pub hotel: Option<ExtractorHotelDetails>,
+    pub location: Option<String>,
+    pub provider: Option<String>,
+    pub subtitle: Option<String>,
+    pub title: Option<String>,
+    pub transport: Option<ExtractorTransportDetails>,
+    pub travelers: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractorTripSummary {
+    pub activities: Option<Vec<ExtractorActivityDetails>>,
+    pub airline_summary: Option<String>,
+    pub car_rentals: Option<Vec<ExtractorCarRentalDetails>>,
+    pub categories: Option<Vec<String>>,
+    pub confirmations: Option<Vec<ExtractorConfirmationEntry>>,
+    pub cruises: Option<Vec<ExtractorCruiseDetails>>,
+    pub dest_city: Option<String>,
+    pub dest_code: Option<String>,
+    pub end_date: Option<String>,
+    pub flights: Option<Vec<ExtractorFlightSegment>>,
+    pub nights: Option<i64>,
+    pub origin_city: Option<String>,
+    pub origin_code: Option<String>,
+    pub route: Option<String>,
+    pub start_date: Option<String>,
+    pub stays: Option<Vec<ExtractorHotelDetails>>,
+    pub transports: Option<Vec<ExtractorTransportDetails>>,
+    pub traveler_count: Option<i64>,
+    pub travelers: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TripEmailItem {
+    pub body_preview: Option<String>,
+    pub category: Option<String>,
+    pub confirmation_code: Option<String>,
+    pub date: Option<String>,
+    pub date_source: Option<String>,
+    pub event_date: Option<String>,
+    pub event_end_date: Option<String>,
+    pub event_time: Option<String>,
     pub filename: Option<String>,
     pub from: Option<String>,
     pub message_id: Option<String>,
     pub subject: Option<String>,
     pub tags: Option<Vec<String>>,
     pub thread_id: Option<String>,
+    pub travel_details: Option<ExtractorTravelDetails>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,17 +191,23 @@ pub struct HandlersTriggerSyncResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TripEmailsResponse {
     pub emails: Option<Vec<TripEmailItem>>,
+    pub summary: Option<ExtractorTripSummary>,
     pub trip_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TripResponse {
+    pub categories: Option<Vec<String>>,
     pub confirmed_count: Option<i64>,
     pub created_at: Option<String>,
     pub date_range: Option<String>,
     pub email_count: Option<i64>,
+    pub end_date: Option<String>,
     pub id: Option<String>,
     pub name: Option<String>,
+    pub route: Option<String>,
+    pub start_date: Option<String>,
+    pub traveler_count: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

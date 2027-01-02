@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use dioxus_free_icons::icons::ld_icons::{
     LdBuilding2, LdCar, LdCheck, LdCircleAlert, LdCompass, LdCopy, LdPlane, LdRefreshCw, LdShip,
-    LdTicket,
+    LdTicket, LdTrainFront,
 };
 use dioxus_free_icons::Icon;
 
@@ -11,7 +11,10 @@ use crate::utils::copy_to_clipboard;
 
 /// Custom Voyage geometric paper-plane / compass brand mark (replaces raw airplane emoji).
 #[component]
-pub fn VoyageLogoMark(#[props(default = 22)] size: u32, #[props(default)] class: String) -> Element {
+pub fn VoyageLogoMark(
+    #[props(default = 22)] size: u32,
+    #[props(default)] class: String,
+) -> Element {
     rsx! {
         svg {
             width: "{size}",
@@ -62,6 +65,7 @@ pub fn CategoryIcon(
             Category::Flight => rsx! { Icon { icon: LdPlane, width: size, height: size, class: "{class}" } },
             Category::Hotel => rsx! { Icon { icon: LdBuilding2, width: size, height: size, class: "{class}" } },
             Category::CarRental => rsx! { Icon { icon: LdCar, width: size, height: size, class: "{class}" } },
+            Category::Transport => rsx! { Icon { icon: LdTrainFront, width: size, height: size, class: "{class}" } },
             Category::Cruise => rsx! { Icon { icon: LdShip, width: size, height: size, class: "{class}" } },
             Category::Activity => rsx! { Icon { icon: LdTicket, width: size, height: size, class: "{class}" } },
             Category::Other => rsx! { Icon { icon: LdCompass, width: size, height: size, class: "{class}" } },
@@ -102,9 +106,19 @@ pub fn CategoryPill(category: Category) -> Element {
 
 /// One-tap copyable confirmation / PNR code strip (`font-mono tabular-nums`).
 #[component]
-pub fn ConfirmationChip(code: String, #[props(default = false)] compact: bool) -> Element {
+pub fn ConfirmationChip(
+    code: String,
+    #[props(default = false)] compact: bool,
+    #[props(default)] label: Option<String>,
+) -> Element {
     let mut copied = use_signal(|| false);
     let code_for_click = code.clone();
+    let chip_label = label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Conf")
+        .to_string();
 
     let pad_cls = if compact {
         "px-2 py-0.5 text-[11px]"
@@ -130,7 +144,7 @@ pub fn ConfirmationChip(code: String, #[props(default = false)] compact: bool) -
                 });
             },
             span { class: "text-[10px] font-sans font-medium uppercase tracking-wider text-muted",
-                "Conf"
+                "{chip_label}"
             }
             span { "{code}" }
             if copied() {

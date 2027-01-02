@@ -22,13 +22,7 @@ fn build_trip_deep_link(origin: &str, trip_id: &str) -> String {
 }
 
 fn map_trip_response_to_trip(t: &TripResponse) -> Trip {
-    Trip {
-        id: t.id.clone(),
-        name: t.name.clone(),
-        date_range: t.date_range.clone(),
-        email_count: t.email_count,
-        confirmed_count: t.confirmed_count,
-    }
+    Trip::from(t)
 }
 
 fn reconcile_selected_trip(current_selected: Option<String>, trips: &[Trip]) -> Option<String> {
@@ -126,6 +120,7 @@ pub fn Trips() -> Element {
     rsx! {
         div {
             class: "flex flex-col min-h-full bg-background",
+            "data-voyage-menu-backdrop": "true",
             onclick: move |_| {
                 if open_menu_trip_id().is_some() {
                     open_menu_trip_id.set(None);
@@ -218,6 +213,7 @@ pub fn Trips() -> Element {
 
                                         if menu_open {
                                             div {
+                                                role: "menu",
                                                 class: "absolute top-12 right-3 z-30 w-48 rounded-2xl bg-card border border-border voyage-elevated py-1.5 animate-fade-in",
                                                 onclick: move |evt| evt.stop_propagation(),
 
@@ -296,6 +292,11 @@ mod tests {
             date_range: "Dates TBD".to_string(),
             email_count: 0,
             confirmed_count: 0,
+            route: None,
+            traveler_count: 0,
+            categories: vec![],
+            start_date: None,
+            end_date: None,
         }
     }
 
