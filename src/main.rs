@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use components::Toast;
-use views::{EmailDetail, EmailList, Home, Itinerary, Navbar, Settings, Trips};
+use views::{AppShell, EmailDetail, EmailList, Home, Itinerary, Navbar, Settings, Trips};
 
 pub mod api;
 mod components;
@@ -27,20 +27,21 @@ pub static CLASSIFIERS: GlobalSignal<Option<ClassifiersConfig>> = Signal::global
 #[derive(Debug, Clone, Routable, PartialEq)]
 #[rustfmt::skip]
 pub enum Route {
-    #[layout(Navbar)]
-        #[route("/")]
-        Home {},
-        #[route("/emails")]
-        EmailList {},
-        #[route("/trips")]
-        Trips {},
-        #[route("/settings")]
-        Settings {},
-    #[end_layout]
-    #[route("/itinerary")]
-    Itinerary {},
-    #[route("/email")]
-    EmailDetail {},
+    #[layout(AppShell)]
+        #[layout(Navbar)]
+            #[route("/")]
+            Home {},
+            #[route("/emails")]
+            EmailList {},
+            #[route("/trips")]
+            Trips {},
+            #[route("/settings")]
+            Settings {},
+        #[end_layout]
+        #[route("/itinerary")]
+        Itinerary {},
+        #[route("/email")]
+        EmailDetail {},
 }
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");

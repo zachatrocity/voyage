@@ -3,15 +3,66 @@ package dev.dioxus.main
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowManager
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
 import app.voyage.zachatrocity.BuildConfig
 
 typealias BuildConfig = BuildConfig
 
 class MainActivity : WryActivity() {
+    override val handleBackNavigation: Boolean = false
+
+    private var appWebView: WebView? = null
+
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            val webView = appWebView
+            if (webView == null) {
+                performSystemBack()
+                return
+            }
+
+            webView.evaluateJavascript(
+                "(function() { return typeof window.__voyageHandleBack === 'function' && window.__voyageHandleBack() === true; })()"
+            ) { result ->
+                if (!isFinishing && !isDestroyed && result != "true") {
+                    performSystemBack()
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyInitialSystemBars(resources.configuration.uiMode)
+        onBackPressedDispatcher.addCallback(this, backCallback)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        backCallback.isEnabled = true
+    }
+
+    override fun onWebViewCreate(webView: WebView) {
+        super.onWebViewCreate(webView)
+        appWebView = webView
+    }
+
+    override fun onDestroy() {
+        appWebView = null
+        super.onDestroy()
+    }
+
+    private fun performSystemBack() {
+        backCallback.isEnabled = false
+        try {
+            onBackPressedDispatcher.onBackPressed()
+        } finally {
+            if (!isFinishing && !isDestroyed) {
+                backCallback.isEnabled = true
+            }
+        }
     }
 
     private fun applyInitialSystemBars(uiMode: Int) {

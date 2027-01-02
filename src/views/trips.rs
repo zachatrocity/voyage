@@ -120,6 +120,7 @@ pub fn Trips() -> Element {
     rsx! {
         div {
             class: "flex flex-col min-h-full bg-background",
+            "data-voyage-menu-backdrop": "true",
             onclick: move |_| {
                 if open_menu_trip_id().is_some() {
                     open_menu_trip_id.set(None);
@@ -212,6 +213,7 @@ pub fn Trips() -> Element {
 
                                         if menu_open {
                                             div {
+                                                role: "menu",
                                                 class: "absolute top-12 right-3 z-30 w-48 rounded-2xl bg-card border border-border voyage-elevated py-1.5 animate-fade-in",
                                                 onclick: move |evt| evt.stop_propagation(),
 
